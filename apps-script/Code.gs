@@ -1,0 +1,925 @@
+/**
+ * Frame Ops — backend en Google Apps Script.
+ *
+ * Los datos viven en la planilla donde está pegado este script (una pestaña
+ * por tabla). La página publicada en GitHub Pages le habla a este script por
+ * HTTPS. Todas las reglas (permisos por rol, transiciones de estado, backup
+ * obligatorio antes de entregar) se validan acá, no en el navegador.
+ *
+ * Instalación: ver README.md del repositorio.
+ */
+
+// =============================================================================
+// Configuración
+// =============================================================================
+const TZ = 'America/Argentina/Cordoba';
+const SESSION_DAYS = 30;
+const HASH_ROUNDS = 150;
+
+const TABLES = {
+  Users: ['id', 'email', 'name', 'role', 'active', 'salt', 'hash', 'whatsapp', 'telegram', 'created_at'],
+  Sessions: ['token', 'user_id', 'expires_at', 'created_at'],
+  Clients: ['id', 'name', 'brand', 'socials', 'drive_root_url', 'notes', 'editor_ids', 'archived_at', 'created_at'],
+  Projects: ['id', 'client_id', 'name', 'description', 'period_start', 'period_end', 'contracted', 'status', 'created_at'],
+  Videos: [
+    'id', 'project_id', 'client_id', 'number', 'title', 'brief', 'editor_id', 'status', 'priority', 'platforms',
+    'assigned_at', 'due_date', 'source_url', 'edited_url', 'drive_url', 'editor_notes', 'position', 'checklist',
+    'started_at', 'first_submitted_at', 'submitted_at', 'approved_at', 'delivered_at', 'rejected_at',
+    'revision_count', 'overdue_notified_at', 'created_by', 'created_at', 'updated_at',
+  ],
+  Reviews: [
+    'id', 'video_id', 'round', 'submitted_by', 'submitted_at', 'drive_url', 'editor_notes', 'checked_by',
+    'checked_at', 'decision', 'decision_stage', 'feedback', 'decided_by', 'decided_at',
+  ],
+  Comments: ['id', 'video_id', 'author_id', 'body', 'created_at'],
+  Activity: ['id', 'video_id', 'actor_id', 'action', 'from_status', 'to_status', 'meta', 'created_at'],
+  Notifications: ['id', 'user_id', 'type', 'video_id', 'title', 'body', 'read_at', 'created_at', 'whatsapp', 'telegram', 'external_sent_at'],
+  Settings: ['key', 'value'],
+};
+
+const KEYS = { Sessions: 'token', Settings: 'key' };
+const JSON_FIELDS = { Clients: ['socials', 'editor_ids'], Videos: ['platforms', 'checklist'], Activity: ['meta'] };
+const NUM_FIELDS = { Videos: ['number', 'position', 'revision_count'], Projects: ['contracted'], Reviews: ['round'] };
+const BOOL_FIELDS = { Users: ['active'] };
+
+const STATUSES = ['pendiente_edicion', 'en_edicion', 'falta_revisar', 'falta_aprobar', 'aprobado', 'entregado', 'rechazado'];
+const STATUS_LABEL = {
+  pendiente_edicion: 'Pendiente de edición', en_edicion: 'En edición', falta_revisar: 'Falta por revisar',
+  falta_aprobar: 'Falta por aprobar', aprobado: 'Aprobado', entregado: 'Entregado', rechazado: 'Rechazado',
+};
+const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
+const PLATFORMS = ['instagram_reel', 'instagram_story', 'tiktok', 'youtube_shorts', 'youtube', 'facebook', 'linkedin', 'otro'];
+const PROJECT_STATUSES = ['activo', 'pausado', 'cerrado'];
+
+// Máquina de estados. El editor solo puede lo primero, y solo en sus videos.
+const EDITOR_MOVES = ['pendiente_edicion>en_edicion', 'en_edicion>falta_revisar'];
+const ADMIN_MOVES = [
+  'falta_revisar>falta_aprobar', 'falta_revisar>en_edicion', 'falta_revisar>rechazado',
+  'falta_aprobar>aprobado', 'falta_aprobar>en_edicion', 'falta_aprobar>rechazado',
+  'aprobado>entregado',
+  'en_edicion>pendiente_edicion', 'aprobado>falta_aprobar', 'entregado>aprobado', 'rechazado>pendiente_edicion',
+];
+
+const DEFAULT_TEMPLATES = [
+  { label: 'Corte y ritmo revisados', kind: 'produccion', required: false },
+  { label: 'Subtítulos y textos sin errores', kind: 'produccion', required: false },
+  { label: 'Audio y música nivelados', kind: 'produccion', required: false },
+  { label: 'Formato y duración según la plataforma', kind: 'produccion', required: false },
+  { label: 'Video final subido a Drive: CLIENTE / MES / DÍA / VIDEOS EDITADOS', kind: 'backup', required: true },
+];
+
+// =============================================================================
+// Entrada HTTP
+// =============================================================================
+function doGet() {
+  return json_({ ok: true, app: 'Frame Ops', time: now_() });
+}
+
+function doPost(e) {
+  let body = {};
+  try {
+    body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+  } catch (err) {
+    return json_({ ok: false, error: 'Pedido inválido' });
+  }
+  return json_(handle_(body));
+}
+
+/** Separado de doPost para poder probarlo sin HTTP. */
+function handle_(body) {
+  resetCache_();
+  const action = String(body.action || '');
+  const fn = ACTIONS[action];
+  if (!fn) return { ok: false, error: 'Acción desconocida: ' + action };
+  const lock = LockService.getScriptLock();
+  const mutating = !READ_ONLY[action];
+  try {
+    if (mutating) lock.waitLock(25000);
+    const me = PUBLIC[action] ? null : auth_(body.token);
+    const data = fn(body, me);
+    return { ok: true, data: data === undefined ? null : data };
+  } catch (err) {
+    return { ok: false, error: err && err.userMessage ? err.userMessage : 'Error del servidor: ' + (err && err.message ? err.message : err) };
+  } finally {
+    if (mutating) {
+      try { lock.releaseLock(); } catch (e2) { /* nada */ }
+    }
+  }
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function fail_(message) {
+  const err = new Error(message);
+  err.userMessage = message;
+  throw err;
+}
+
+// =============================================================================
+// Instalación (ejecutar una vez desde el editor de Apps Script)
+// =============================================================================
+function setup() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  PropertiesService.getScriptProperties().setProperty('SHEET_ID', ss.getId());
+  Object.keys(TABLES).forEach(function (name) {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+    // Todo como texto plano: evita que Sheets convierta fechas o números.
+    sh.getRange(1, 1, sh.getMaxRows(), Math.max(TABLES[name].length, sh.getMaxColumns())).setNumberFormat('@');
+    const header = sh.getRange(1, 1, 1, TABLES[name].length).getValues()[0];
+    const missing = TABLES[name].some(function (h, i) { return header[i] !== h; });
+    if (missing) {
+      sh.getRange(1, 1, 1, TABLES[name].length).setValues([TABLES[name]]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+  });
+  const def = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
+  if (def && def.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(def);
+  resetCache_();
+  if (!getSetting_('checklist_templates')) setSetting_('checklist_templates', DEFAULT_TEMPLATES);
+  return 'Listo: tablas creadas.';
+}
+
+/** Opcional: aviso diario de atrasados aunque nadie abra la app. */
+function installDailyTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('dailyJob').timeBased().everyDays(1).atHour(9).inTimezone(TZ).create();
+  return 'Listo: aviso diario a las 9.';
+}
+
+function dailyJob() {
+  resetCache_();
+  checkOverdue_(true);
+  cleanupSessions_();
+}
+
+// =============================================================================
+// Almacenamiento: una pestaña por tabla, fila 1 = encabezados
+// =============================================================================
+let CACHE = {};
+function resetCache_() { CACHE = {}; }
+
+function spreadsheet_() {
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+  const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
+  if (!id) fail_('Ejecutá la función setup() en Apps Script antes de usar la app.');
+  return SpreadsheetApp.openById(id);
+}
+
+function sheet_(name) {
+  const sh = spreadsheet_().getSheetByName(name);
+  if (!sh) fail_('Falta la pestaña "' + name + '". Ejecutá la función setup() en Apps Script.');
+  return sh;
+}
+
+function decode_(table, key, value) {
+  if (value instanceof Date) {
+    return isNaN(value.getTime()) ? '' : Utilities.formatDate(value, TZ, "yyyy-MM-dd'T'HH:mm:ss.SSSXXX");
+  }
+  if ((JSON_FIELDS[table] || []).indexOf(key) >= 0) {
+    if (value === '' || value === null || value === undefined) return key === 'socials' || key === 'meta' ? {} : [];
+    try { return JSON.parse(value); } catch (e) { return key === 'socials' || key === 'meta' ? {} : []; }
+  }
+  if ((NUM_FIELDS[table] || []).indexOf(key) >= 0) {
+    if (value === '' || value === null) return key === 'number' ? null : 0;
+    const n = Number(value);
+    return isNaN(n) ? 0 : n;
+  }
+  if ((BOOL_FIELDS[table] || []).indexOf(key) >= 0) return value === true || String(value).toLowerCase() === 'true';
+  return value === null || value === undefined ? '' : String(value);
+}
+
+function encode_(table, key, value) {
+  if ((JSON_FIELDS[table] || []).indexOf(key) >= 0) return JSON.stringify(value === undefined || value === '' ? null : value) || '';
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  return String(value);
+}
+
+function load_(name) {
+  if (CACHE[name]) return CACHE[name];
+  const sh = sheet_(name);
+  const cols = TABLES[name];
+  const last = sh.getLastRow();
+  const values = last > 1 ? sh.getRange(2, 1, last - 1, cols.length).getValues() : [];
+  const rows = [];
+  values.forEach(function (r, i) {
+    if (r.every(function (c) { return c === '' || c === null; })) return;
+    const o = { _row: i + 2 };
+    cols.forEach(function (c, j) { o[c] = decode_(name, c, r[j]); });
+    rows.push(o);
+  });
+  CACHE[name] = rows;
+  return rows;
+}
+
+function all_(name) { return load_(name); }
+
+function find_(name, id) {
+  const key = KEYS[name] || 'id';
+  return load_(name).filter(function (r) { return r[key] === id; })[0] || null;
+}
+
+function insert_(name, obj) {
+  const cols = TABLES[name];
+  const sh = sheet_(name);
+  const values = cols.map(function (c) { return encode_(name, c, obj[c]); });
+  sh.appendRow(values);
+  const rows = load_(name);
+  const copy = clone_(obj);
+  copy._row = sh.getLastRow();
+  rows.push(copy);
+  return copy;
+}
+
+function update_(name, id, patch) {
+  const row = find_(name, id);
+  if (!row) fail_('No existe el registro');
+  Object.keys(patch).forEach(function (k) { if (k !== '_row') row[k] = patch[k]; });
+  const cols = TABLES[name];
+  sheet_(name).getRange(row._row, 1, 1, cols.length).setValues([cols.map(function (c) { return encode_(name, c, row[c]); })]);
+  return row;
+}
+
+function remove_(name, id) {
+  const row = find_(name, id);
+  if (!row) return;
+  sheet_(name).deleteRow(row._row);
+  delete CACHE[name];
+}
+
+function removeWhere_(name, pred) {
+  const rows = load_(name).filter(pred).sort(function (a, b) { return b._row - a._row; });
+  const sh = sheet_(name);
+  rows.forEach(function (r) { sh.deleteRow(r._row); });
+  delete CACHE[name];
+}
+
+function getSetting_(key) {
+  const row = find_('Settings', key);
+  if (!row || row.value === '') return null;
+  try { return JSON.parse(row.value); } catch (e) { return null; }
+}
+
+function setSetting_(key, value) {
+  const row = find_('Settings', key);
+  if (row) update_('Settings', key, { value: JSON.stringify(value) });
+  else insert_('Settings', { key: key, value: JSON.stringify(value) });
+}
+
+// =============================================================================
+// Utilidades
+// =============================================================================
+function uuid_() { return Utilities.getUuid(); }
+function now_() { return new Date().toISOString(); }
+function today_() { return Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd'); }
+function clone_(o) { return JSON.parse(JSON.stringify(o)); }
+function str_(v, max) {
+  const s = v === null || v === undefined ? '' : String(v).trim();
+  if (max && s.length > max) fail_('Texto demasiado largo (máximo ' + max + ' caracteres)');
+  return s;
+}
+function req_(v, label, max) {
+  const s = str_(v, max);
+  if (!s) fail_('Completá: ' + label);
+  return s;
+}
+function oneOf_(v, list, label) {
+  if (list.indexOf(v) < 0) fail_('Valor inválido en ' + label);
+  return v;
+}
+function date_(v) {
+  const s = str_(v);
+  if (!s) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) fail_('Fecha inválida');
+  return s;
+}
+function url_(v, label) {
+  const s = str_(v, 2000);
+  if (s && !/^https?:\/\//i.test(s)) fail_(label + ' tiene que empezar con http:// o https://');
+  return s;
+}
+function driveUrl_(v) {
+  const s = str_(v, 2000);
+  if (s && !/^https:\/\/(drive|docs)\.google\.com\//i.test(s)) fail_('El link de Drive tiene que empezar con https://drive.google.com/');
+  return s;
+}
+function addDays_(iso, days) {
+  const d = new Date(iso + 'T12:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+function bytesToHex_(bytes) {
+  return bytes.map(function (b) { return ('0' + (b & 0xff).toString(16)).slice(-2); }).join('');
+}
+function hash_(password, salt) {
+  let h = salt + ':' + password;
+  for (let i = 0; i < HASH_ROUNDS; i++) {
+    h = bytesToHex_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, h + salt, Utilities.Charset.UTF_8));
+  }
+  return h;
+}
+function userName_(id) {
+  const u = id ? find_('Users', id) : null;
+  return u ? (u.name || u.email) : 'Sistema';
+}
+function videoLabel_(v) {
+  const c = find_('Clients', v.client_id);
+  return (v.title || 'Video') + ' · ' + (c ? c.name : '');
+}
+function publicUser_(u) {
+  return { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active, whatsapp: u.whatsapp, telegram: u.telegram, created_at: u.created_at };
+}
+
+// =============================================================================
+// Sesión y permisos
+// =============================================================================
+function auth_(token) {
+  if (!token) fail_('SESION_VENCIDA');
+  const s = find_('Sessions', String(token));
+  if (!s || s.expires_at < now_()) fail_('SESION_VENCIDA');
+  const u = find_('Users', s.user_id);
+  if (!u || !u.active) fail_('SESION_VENCIDA');
+  return u;
+}
+
+function requireAdmin_(me) {
+  if (!me || me.role !== 'admin') fail_('Solo un administrador puede hacer esto');
+}
+
+function canSeeVideo_(me, v) {
+  return me.role === 'admin' || v.editor_id === me.id;
+}
+
+function getVideo_(me, id) {
+  const v = find_('Videos', String(id || ''));
+  if (!v || !canSeeVideo_(me, v)) fail_('El video no existe o no tenés acceso');
+  return v;
+}
+
+function newSession_(user) {
+  const token = (uuid_() + uuid_()).replace(/-/g, '');
+  const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
+  insert_('Sessions', { token: token, user_id: user.id, expires_at: expires, created_at: now_() });
+  return token;
+}
+
+function cleanupSessions_() {
+  const n = now_();
+  removeWhere_('Sessions', function (s) { return s.expires_at < n; });
+}
+
+// =============================================================================
+// Historial y notificaciones
+// =============================================================================
+function log_(videoId, actorId, action, from, to, meta) {
+  insert_('Activity', {
+    id: uuid_(), video_id: videoId || '', actor_id: actorId || '', action: action,
+    from_status: from || '', to_status: to || '', meta: meta || {}, created_at: now_(),
+  });
+}
+
+function notify_(userId, actorId, type, videoId, title, body) {
+  if (!userId || userId === actorId) return;
+  const u = find_('Users', userId);
+  if (!u || !u.active) return;
+  insert_('Notifications', {
+    id: uuid_(), user_id: userId, type: type, video_id: videoId || '', title: title, body: body || '',
+    read_at: '', created_at: now_(), whatsapp: u.whatsapp || '', telegram: u.telegram || '', external_sent_at: '',
+  });
+}
+
+function notifyAdmins_(actorId, type, videoId, title, body) {
+  all_('Users').filter(function (u) { return u.role === 'admin' && u.active; }).forEach(function (u) {
+    notify_(u.id, actorId, type, videoId, title, body);
+  });
+}
+
+function checkOverdue_(force) {
+  const props = PropertiesService.getScriptProperties();
+  const today = today_();
+  if (!force && props.getProperty('overdue_checked') === today) return 0;
+  const lock = LockService.getScriptLock();
+  if (!force && !lock.tryLock(5000)) return 0;
+  try {
+    return runOverdue_(props, today);
+  } finally {
+    if (!force) lock.releaseLock();
+  }
+}
+
+function runOverdue_(props, today) {
+  props.setProperty('overdue_checked', today);
+  let n = 0;
+  all_('Videos').forEach(function (v) {
+    if (v.due_date && v.due_date < today && (v.status === 'pendiente_edicion' || v.status === 'en_edicion') && !v.overdue_notified_at) {
+      const body = videoLabel_(v) + ' venció el ' + v.due_date.split('-').reverse().slice(0, 2).join('/');
+      notify_(v.editor_id, null, 'video_atrasado', v.id, 'Video atrasado', body);
+      notifyAdmins_(null, 'video_atrasado', v.id, 'Video atrasado', body);
+      update_('Videos', v.id, { overdue_notified_at: now_() });
+      n++;
+    }
+  });
+  return n;
+}
+
+// =============================================================================
+// Lectura: todo lo que el usuario puede ver
+// =============================================================================
+function sync_(me) {
+  const isAdmin = me.role === 'admin';
+  const videos = all_('Videos').filter(function (v) { return canSeeVideo_(me, v); });
+  const videoIds = {};
+  videos.forEach(function (v) { videoIds[v.id] = true; });
+
+  const clientIds = {};
+  const projectIds = {};
+  videos.forEach(function (v) { clientIds[v.client_id] = true; projectIds[v.project_id] = true; });
+  const clients = all_('Clients').filter(function (c) {
+    return isAdmin || clientIds[c.id] || (c.editor_ids || []).indexOf(me.id) >= 0;
+  }).map(function (c) {
+    const copy = clone_(c);
+    delete copy._row;
+    if (!isAdmin) copy.notes = '';
+    return copy;
+  });
+  const visibleClients = {};
+  clients.forEach(function (c) { visibleClients[c.id] = true; });
+  const projects = all_('Projects').filter(function (p) { return isAdmin || projectIds[p.id] || visibleClients[p.client_id]; });
+
+  const inVideos = function (r) { return videoIds[r.video_id]; };
+  const activity = all_('Activity')
+    .filter(function (a) { return isAdmin || (a.video_id && videoIds[a.video_id]); })
+    .slice(-600);
+
+  return {
+    me: publicUser_(me),
+    users: all_('Users').map(publicUser_),
+    clients: clients,
+    projects: strip_(projects),
+    videos: strip_(videos),
+    reviews: strip_(all_('Reviews').filter(inVideos)),
+    comments: strip_(all_('Comments').filter(inVideos)),
+    activity: strip_(activity),
+    notifications: strip_(all_('Notifications').filter(function (n) { return n.user_id === me.id; }).slice(-150)),
+    templates: getSetting_('checklist_templates') || DEFAULT_TEMPLATES,
+    today: today_(),
+    server_time: now_(),
+  };
+}
+
+function strip_(rows) {
+  return rows.map(function (r) { const c = {}; Object.keys(r).forEach(function (k) { if (k !== '_row') c[k] = r[k]; }); return c; });
+}
+
+// =============================================================================
+// Acciones
+// =============================================================================
+const PUBLIC = { status: true, setupAdmin: true, login: true };
+const READ_ONLY = { status: true, sync: true };
+
+const ACTIONS = {
+  // --- Sesión -----------------------------------------------------------------
+  status: function () {
+    return { needsSetup: all_('Users').length === 0, today: today_() };
+  },
+
+  setupAdmin: function (b) {
+    if (all_('Users').length > 0) fail_('El sistema ya tiene usuarios. Iniciá sesión.');
+    const user = createUser_(b, 'admin');
+    if (!getSetting_('checklist_templates')) setSetting_('checklist_templates', DEFAULT_TEMPLATES);
+    return { token: newSession_(user) };
+  },
+
+  login: function (b) {
+    const email = str_(b.email).toLowerCase();
+    const u = all_('Users').filter(function (x) { return x.email === email; })[0];
+    if (!u || hash_(String(b.password || ''), u.salt) !== u.hash) fail_('Email o contraseña incorrectos');
+    if (!u.active) fail_('Tu usuario está desactivado. Hablá con el administrador.');
+    if (Math.random() < 0.1) cleanupSessions_();
+    return { token: newSession_(u) };
+  },
+
+  logout: function (b) {
+    remove_('Sessions', String(b.token));
+    return true;
+  },
+
+  sync: function (b, me) {
+    checkOverdue_(false);
+    return sync_(me);
+  },
+
+  // --- Videos -----------------------------------------------------------------
+  createVideos: function (b, me) {
+    requireAdmin_(me);
+    const project = find_('Projects', str_(b.project_id));
+    if (!project) fail_('Elegí un proyecto');
+    const count = Math.floor(Number(b.count || 1));
+    if (!(count >= 1 && count <= 60)) fail_('Podés crear entre 1 y 60 videos por vez');
+    const editorId = str_(b.editor_id);
+    if (editorId && !find_('Users', editorId)) fail_('El editor no existe');
+    const priority = oneOf_(b.priority || 'media', PRIORITIES, 'prioridad');
+    const platforms = (b.platforms || []).filter(function (p) { return PLATFORMS.indexOf(p) >= 0; });
+    const due = date_(b.due_date);
+    const interval = Math.max(0, Math.min(31, Math.floor(Number(b.interval_days || 0))));
+    const baseTitle = str_(b.title, 160);
+    const source = url_(b.source_url, 'El link del material');
+    const brief = str_(b.brief, 4000);
+    const templates = getSetting_('checklist_templates') || DEFAULT_TEMPLATES;
+    let number = all_('Videos').filter(function (v) { return v.project_id === project.id; })
+      .reduce(function (m, v) { return Math.max(m, v.number || 0); }, 0);
+    let pos = Date.now() / 1000;
+    const created = [];
+    for (let i = 0; i < count; i++) {
+      number++;
+      const id = uuid_();
+      const title = baseTitle ? (count > 1 ? baseTitle + ' ' + ('0' + (i + 1)).slice(-2) : baseTitle) : 'Video ' + ('0' + number).slice(-2);
+      const v = {
+        id: id, project_id: project.id, client_id: project.client_id, number: number, title: title, brief: brief,
+        editor_id: editorId, status: 'pendiente_edicion', priority: priority, platforms: platforms,
+        assigned_at: editorId ? now_() : '', due_date: due ? addDays_(due, i * interval) : '', source_url: source,
+        edited_url: '', drive_url: '', editor_notes: '', position: pos + i,
+        checklist: templates.map(function (t) {
+          return { id: uuid_(), label: t.label, kind: t.kind, required: !!t.required, done: false, done_by: '', done_at: '' };
+        }),
+        started_at: '', first_submitted_at: '', submitted_at: '', approved_at: '', delivered_at: '', rejected_at: '',
+        revision_count: 0, overdue_notified_at: '', created_by: me.id, created_at: now_(), updated_at: now_(),
+      };
+      insert_('Videos', v);
+      log_(id, me.id, 'created', '', 'pendiente_edicion', { title: title });
+      if (editorId) {
+        log_(id, me.id, 'assigned', '', '', { editor_id: editorId });
+        notify_(editorId, me.id, 'video_asignado', id, 'Nuevo video asignado',
+          videoLabel_(v) + (v.due_date ? ' · entrega ' + v.due_date.split('-').reverse().slice(0, 2).join('/') : ''));
+      }
+      created.push(id);
+    }
+    return sync_(me);
+  },
+
+  updateVideo: function (b, me) {
+    requireAdmin_(me);
+    const v = getVideo_(me, b.id);
+    const project = find_('Projects', str_(b.project_id || v.project_id));
+    if (!project) fail_('Elegí un proyecto');
+    const editorId = str_(b.editor_id);
+    if (editorId && !find_('Users', editorId)) fail_('El editor no existe');
+    const patch = {
+      title: req_(b.title, 'el título', 160),
+      brief: str_(b.brief, 4000),
+      project_id: project.id,
+      client_id: project.client_id,
+      editor_id: editorId,
+      priority: oneOf_(b.priority, PRIORITIES, 'prioridad'),
+      platforms: (b.platforms || []).filter(function (p) { return PLATFORMS.indexOf(p) >= 0; }),
+      due_date: date_(b.due_date),
+      source_url: url_(b.source_url, 'El link del material'),
+      updated_at: now_(),
+    };
+    const before = clone_(v);
+    if (patch.editor_id !== before.editor_id) patch.assigned_at = patch.editor_id ? now_() : '';
+    if (patch.due_date !== before.due_date) patch.overdue_notified_at = '';
+    update_('Videos', v.id, patch);
+
+    if (patch.editor_id !== before.editor_id) {
+      log_(v.id, me.id, 'assigned', '', '', { editor_id: patch.editor_id, previous_editor_id: before.editor_id });
+      notify_(patch.editor_id, me.id, 'video_asignado', v.id, 'Nuevo video asignado', videoLabel_(v));
+    }
+    if (patch.due_date !== before.due_date) {
+      log_(v.id, me.id, 'due_date_changed', '', '', { from: before.due_date, to: patch.due_date });
+      if (patch.editor_id === before.editor_id) {
+        notify_(patch.editor_id, me.id, 'fecha_cambiada', v.id, 'Nueva fecha de entrega',
+          videoLabel_(v) + (patch.due_date ? ' · ahora vence el ' + patch.due_date.split('-').reverse().slice(0, 2).join('/') : ' · sin fecha'));
+      }
+    }
+    if (patch.priority !== before.priority) log_(v.id, me.id, 'priority_changed', '', '', { from: before.priority, to: patch.priority });
+    if (patch.source_url !== before.source_url) log_(v.id, me.id, 'links_updated', '', '', { source_url: patch.source_url });
+    return sync_(me);
+  },
+
+  deleteVideo: function (b, me) {
+    requireAdmin_(me);
+    const v = getVideo_(me, b.id);
+    remove_('Videos', v.id);
+    ['Reviews', 'Comments', 'Activity', 'Notifications'].forEach(function (t) {
+      removeWhere_(t, function (r) { return r.video_id === v.id; });
+    });
+    return sync_(me);
+  },
+
+  transition: function (b, me) {
+    const v = getVideo_(me, b.id);
+    const to = oneOf_(b.to, STATUSES, 'estado');
+    const from = v.status;
+    const comment = str_(b.comment, 4000);
+    const position = b.position === undefined || b.position === null || b.position === '' ? null : Number(b.position);
+    if (from === to) {
+      if (position !== null && !isNaN(position)) update_('Videos', v.id, { position: position });
+      return sync_(me);
+    }
+    const key = from + '>' + to;
+    const allowed = EDITOR_MOVES.indexOf(key) >= 0 || (me.role === 'admin' && ADMIN_MOVES.indexOf(key) >= 0);
+    if (!allowed) {
+      if (ADMIN_MOVES.indexOf(key) >= 0) fail_('Ese paso lo hace el administrador');
+      fail_('No se puede pasar de "' + STATUS_LABEL[from] + '" a "' + STATUS_LABEL[to] + '"');
+    }
+    if (to !== 'pendiente_edicion' && to !== 'rechazado' && !v.editor_id) fail_('Asigná un editor antes de avanzar el video');
+
+    const patch = { status: to, updated_at: now_() };
+    if (position !== null && !isNaN(position)) patch.position = position;
+    const reviews = all_('Reviews').filter(function (r) { return r.video_id === v.id; })
+      .sort(function (a, b2) { return b2.round - a.round; });
+    const last = reviews[0];
+    const label = videoLabel_(v);
+
+    if (key === 'pendiente_edicion>en_edicion') {
+      patch.started_at = v.started_at || now_();
+    } else if (to === 'falta_revisar') {
+      if (!v.drive_url) fail_('Falta el link de Google Drive del video terminado');
+      const pendingBackup = (v.checklist || []).some(function (i) { return i.kind === 'backup' && i.required && !i.done; });
+      if (pendingBackup) fail_('Falta confirmar el backup en Google Drive');
+      const round = (last ? last.round : 0) + 1;
+      insert_('Reviews', {
+        id: uuid_(), video_id: v.id, round: round, submitted_by: me.id, submitted_at: now_(),
+        drive_url: v.drive_url, editor_notes: v.editor_notes, checked_by: '', checked_at: '', decision: '',
+        decision_stage: '', feedback: '', decided_by: '', decided_at: '',
+      });
+      patch.submitted_at = now_();
+      patch.first_submitted_at = v.first_submitted_at || now_();
+      notifyAdmins_(me.id, 'entregado_revision', v.id, 'Video entregado para revisión',
+        userName_(me.id) + ' entregó ' + label + (round > 1 ? ' (ronda ' + round + ')' : ''));
+    } else if (key === 'falta_revisar>falta_aprobar') {
+      if (last) update_('Reviews', last.id, { checked_by: me.id, checked_at: now_() });
+    } else if (to === 'en_edicion' && (from === 'falta_revisar' || from === 'falta_aprobar')) {
+      if (!comment) fail_('Escribí qué cambios hay que hacer');
+      if (last) {
+        update_('Reviews', last.id, {
+          decision: 'cambios_solicitados', decision_stage: from === 'falta_revisar' ? 'revision' : 'aprobacion',
+          feedback: comment, decided_by: me.id, decided_at: now_(),
+        });
+      }
+      // La nueva versión necesita un backup nuevo.
+      patch.checklist = (v.checklist || []).map(function (i) {
+        return i.kind === 'backup' ? Object.assign({}, i, { done: false, done_by: '', done_at: '' }) : i;
+      });
+      patch.revision_count = (v.revision_count || 0) + 1;
+      notify_(v.editor_id, me.id, 'cambios_solicitados', v.id, 'Te pidieron cambios', label + ': ' + comment.slice(0, 200));
+    } else if (key === 'falta_aprobar>aprobado') {
+      if (last) update_('Reviews', last.id, { decision: 'aprobado', decision_stage: 'aprobacion', feedback: comment, decided_by: me.id, decided_at: now_() });
+      patch.approved_at = now_();
+      notify_(v.editor_id, me.id, 'video_aprobado', v.id, 'Video aprobado', label);
+    } else if (to === 'rechazado') {
+      if (!comment) fail_('Escribí el motivo del rechazo');
+      if (last) {
+        update_('Reviews', last.id, {
+          decision: 'rechazado', decision_stage: from === 'falta_revisar' ? 'revision' : 'aprobacion',
+          feedback: comment, decided_by: me.id, decided_at: now_(),
+        });
+      }
+      patch.rejected_at = now_();
+      notify_(v.editor_id, me.id, 'video_rechazado', v.id, 'Video rechazado', label + ': ' + comment.slice(0, 200));
+    } else if (key === 'aprobado>entregado') {
+      patch.delivered_at = now_();
+      notify_(v.editor_id, me.id, 'video_entregado', v.id, 'Video entregado al cliente', label);
+    } else if (key === 'aprobado>falta_aprobar') {
+      patch.approved_at = '';
+    } else if (key === 'entregado>aprobado') {
+      patch.delivered_at = '';
+    } else if (key === 'rechazado>pendiente_edicion') {
+      patch.rejected_at = '';
+    }
+
+    update_('Videos', v.id, patch);
+    log_(v.id, me.id, 'status_changed', from, to, comment ? { comment: comment } : {});
+    return sync_(me);
+  },
+
+  setPosition: function (b, me) {
+    const v = getVideo_(me, b.id);
+    const p = Number(b.position);
+    if (isNaN(p)) fail_('Posición inválida');
+    update_('Videos', v.id, { position: p });
+    return true;
+  },
+
+  updateWork: function (b, me) {
+    const v = getVideo_(me, b.id);
+    if (me.role !== 'admin' && v.status !== 'pendiente_edicion' && v.status !== 'en_edicion') {
+      fail_('El video ya fue entregado: si hay que corregirlo, el admin tiene que pedir cambios');
+    }
+    const patch = {
+      drive_url: driveUrl_(b.drive_url),
+      edited_url: url_(b.edited_url, 'El link del video editado'),
+      editor_notes: str_(b.editor_notes, 4000),
+      updated_at: now_(),
+    };
+    const changed = {};
+    if (patch.drive_url !== v.drive_url) changed.drive_url = patch.drive_url;
+    if (patch.edited_url !== v.edited_url) changed.edited_url = patch.edited_url;
+    update_('Videos', v.id, patch);
+    if (Object.keys(changed).length) log_(v.id, me.id, 'links_updated', '', '', changed);
+    return sync_(me);
+  },
+
+  toggleChecklist: function (b, me) {
+    const v = getVideo_(me, b.id);
+    if (me.role !== 'admin' && v.status !== 'pendiente_edicion' && v.status !== 'en_edicion') {
+      fail_('El checklist se completa mientras el video está en edición');
+    }
+    const done = !!b.done;
+    let label = '';
+    const list = (v.checklist || []).map(function (i) {
+      if (i.id !== b.item_id) return i;
+      if (i.kind === 'backup' && done && !v.drive_url) fail_('Primero guardá el link de Google Drive del video');
+      label = i.label;
+      return Object.assign({}, i, { done: done, done_by: done ? me.id : '', done_at: done ? now_() : '' });
+    });
+    if (!label) fail_('El ítem no existe');
+    update_('Videos', v.id, { checklist: list, updated_at: now_() });
+    log_(v.id, me.id, 'checklist', '', '', { label: label, done: done });
+    return sync_(me);
+  },
+
+  addChecklistItem: function (b, me) {
+    requireAdmin_(me);
+    const v = getVideo_(me, b.id);
+    const label = req_(b.label, 'el ítem', 200);
+    const list = (v.checklist || []).concat([{ id: uuid_(), label: label, kind: 'produccion', required: false, done: false, done_by: '', done_at: '' }]);
+    update_('Videos', v.id, { checklist: list });
+    return sync_(me);
+  },
+
+  removeChecklistItem: function (b, me) {
+    requireAdmin_(me);
+    const v = getVideo_(me, b.id);
+    update_('Videos', v.id, { checklist: (v.checklist || []).filter(function (i) { return i.id !== b.item_id || i.kind === 'backup'; }) });
+    return sync_(me);
+  },
+
+  addComment: function (b, me) {
+    const v = getVideo_(me, b.id);
+    const body = req_(b.body, 'el comentario', 4000);
+    const id = uuid_();
+    insert_('Comments', { id: id, video_id: v.id, author_id: me.id, body: body, created_at: now_() });
+    log_(v.id, me.id, 'comment', '', '', { excerpt: body.slice(0, 140) });
+    const text = userName_(me.id) + ' en ' + videoLabel_(v) + ': ' + body.slice(0, 160);
+    if (me.role === 'admin') notify_(v.editor_id, me.id, 'nuevo_comentario', v.id, 'Nuevo comentario', text);
+    else notifyAdmins_(me.id, 'nuevo_comentario', v.id, 'Nuevo comentario', text);
+    return sync_(me);
+  },
+
+  // --- Clientes y proyectos ------------------------------------------------------
+  saveClient: function (b, me) {
+    requireAdmin_(me);
+    const socials = {};
+    Object.keys(b.socials || {}).forEach(function (k) {
+      const val = str_(b.socials[k], 300);
+      if (val) socials[k] = val;
+    });
+    const data = {
+      name: req_(b.name, 'el nombre del cliente', 120),
+      brand: str_(b.brand, 120),
+      socials: socials,
+      drive_root_url: url_(b.drive_root_url, 'El link de Drive'),
+      notes: str_(b.notes, 4000),
+    };
+    if (b.id) {
+      if (!find_('Clients', b.id)) fail_('El cliente no existe');
+      update_('Clients', b.id, data);
+    } else {
+      data.id = uuid_();
+      data.editor_ids = [];
+      data.archived_at = '';
+      data.created_at = now_();
+      insert_('Clients', data);
+    }
+    const result = sync_(me);
+    result.saved_id = b.id || data.id;
+    return result;
+  },
+
+  setClientEditors: function (b, me) {
+    requireAdmin_(me);
+    if (!find_('Clients', b.id)) fail_('El cliente no existe');
+    const ids = (b.editor_ids || []).filter(function (id) { return !!find_('Users', id); });
+    update_('Clients', b.id, { editor_ids: ids });
+    return sync_(me);
+  },
+
+  archiveClient: function (b, me) {
+    requireAdmin_(me);
+    if (!find_('Clients', b.id)) fail_('El cliente no existe');
+    update_('Clients', b.id, { archived_at: b.archived ? now_() : '' });
+    return sync_(me);
+  },
+
+  saveProject: function (b, me) {
+    requireAdmin_(me);
+    const client = find_('Clients', str_(b.client_id));
+    if (!client) fail_('El cliente no existe');
+    const contracted = Math.floor(Number(b.contracted || 0));
+    if (!(contracted >= 0 && contracted <= 10000)) fail_('Cantidad de videos contratados inválida');
+    const data = {
+      client_id: client.id,
+      name: req_(b.name, 'el nombre del proyecto', 160),
+      description: str_(b.description, 4000),
+      period_start: date_(b.period_start),
+      period_end: date_(b.period_end),
+      contracted: contracted,
+      status: oneOf_(b.status || 'activo', PROJECT_STATUSES, 'estado del proyecto'),
+    };
+    if (b.id) {
+      if (!find_('Projects', b.id)) fail_('El proyecto no existe');
+      update_('Projects', b.id, data);
+    } else {
+      data.id = uuid_();
+      data.created_at = now_();
+      insert_('Projects', data);
+    }
+    return sync_(me);
+  },
+
+  deleteProject: function (b, me) {
+    requireAdmin_(me);
+    if (all_('Videos').some(function (v) { return v.project_id === b.id; })) fail_('El proyecto tiene videos. Cerralo en lugar de borrarlo.');
+    remove_('Projects', b.id);
+    return sync_(me);
+  },
+
+  // --- Usuarios --------------------------------------------------------------------
+  createUser: function (b, me) {
+    requireAdmin_(me);
+    createUser_(b, oneOf_(b.role || 'editor', ['admin', 'editor'], 'rol'));
+    return sync_(me);
+  },
+
+  updateUser: function (b, me) {
+    requireAdmin_(me);
+    const u = find_('Users', b.id);
+    if (!u) fail_('El usuario no existe');
+    const role = oneOf_(b.role, ['admin', 'editor'], 'rol');
+    const active = !!b.active;
+    if (u.id === me.id && (role !== 'admin' || !active)) fail_('No podés desactivarte ni quitarte el rol de admin a vos mismo');
+    const patch = { name: req_(b.name, 'el nombre', 120), role: role, active: active };
+    if (b.password) {
+      if (String(b.password).length < 8) fail_('La contraseña tiene que tener al menos 8 caracteres');
+      patch.salt = uuid_();
+      patch.hash = hash_(String(b.password), patch.salt);
+      removeWhere_('Sessions', function (s) { return s.user_id === u.id; });
+    }
+    if (!active) removeWhere_('Sessions', function (s) { return s.user_id === u.id; });
+    update_('Users', u.id, patch);
+    return sync_(me);
+  },
+
+  updateProfile: function (b, me) {
+    const whatsapp = str_(b.whatsapp, 30).replace(/\s/g, '');
+    if (whatsapp && !/^\+?[0-9]{8,20}$/.test(whatsapp)) fail_('WhatsApp: usá el formato +5493541123456');
+    update_('Users', me.id, { name: req_(b.name, 'tu nombre', 120), whatsapp: whatsapp, telegram: str_(b.telegram, 40) });
+    return sync_(me);
+  },
+
+  changePassword: function (b, me) {
+    if (hash_(String(b.current || ''), me.salt) !== me.hash) fail_('La contraseña actual no es correcta');
+    if (String(b.password || '').length < 8) fail_('La nueva contraseña tiene que tener al menos 8 caracteres');
+    const salt = uuid_();
+    update_('Users', me.id, { salt: salt, hash: hash_(String(b.password), salt) });
+    return true;
+  },
+
+  // --- Notificaciones y ajustes ---------------------------------------------------
+  markRead: function (b, me) {
+    all_('Notifications').filter(function (n) {
+      return n.user_id === me.id && !n.read_at && (b.all || n.id === b.id);
+    }).forEach(function (n) { update_('Notifications', n.id, { read_at: now_() }); });
+    return true;
+  },
+
+  saveTemplates: function (b, me) {
+    requireAdmin_(me);
+    const list = (b.templates || []).map(function (t) {
+      return { label: req_(t.label, 'el ítem', 200), kind: oneOf_(t.kind, ['produccion', 'backup'], 'tipo'), required: !!t.required };
+    });
+    setSetting_('checklist_templates', list);
+    return sync_(me);
+  },
+};
+
+function createUser_(b, role) {
+  const email = req_(b.email, 'el email', 200).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail_('Revisá el email');
+  if (all_('Users').some(function (u) { return u.email === email; })) fail_('Ya existe un usuario con ese email');
+  const password = String(b.password || '');
+  if (password.length < 8) fail_('La contraseña tiene que tener al menos 8 caracteres');
+  const salt = uuid_();
+  return insert_('Users', {
+    id: uuid_(), email: email, name: req_(b.name, 'el nombre', 120), role: role, active: true,
+    salt: salt, hash: hash_(password, salt), whatsapp: '', telegram: '', created_at: now_(),
+  });
+}

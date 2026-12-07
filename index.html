@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Frame Ops · Frame Ag</title>
+    <meta name="description" content="Gestión de producción de contenido audiovisual de Frame Ag" />
+    <meta name="theme-color" content="#5b5bd6" />
+    <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="assets/styles.css" />
+    <script>
+      // Evita el parpadeo de tema al cargar.
+      document.documentElement.dataset.theme =
+        localStorage.getItem("frameops.theme") ||
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    </script>
+    <script src="config.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="toasts" aria-live="polite"></div>
+    <noscript>Frame Ops necesita JavaScript activado.</noscript>
+    <script type="module" src="assets/app.js"></script>
+  </body>
+</html>

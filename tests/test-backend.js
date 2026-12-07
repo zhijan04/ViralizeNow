@@ -1,0 +1,123 @@
+const assert = require("assert");
+const { createRuntime } = require("./gas-sim");
+
+const rt = createRuntime();
+let pass = 0;
+const ok = (res, msg) => {
+  if (!res.ok) throw new Error(`${msg}: ${res.error}`);
+  pass++;
+  return res.data;
+};
+const err = (res, expected, msg) => {
+  assert.ok(!res.ok, `${msg}: se esperaba error`);
+  assert.ok(res.error.includes(expected), `${msg}: error "${res.error}" no contiene "${expected}"`);
+  pass++;
+};
+
+assert.strictEqual(ok(rt.call({ action: "status" }), "status").needsSetup, true);
+const adminToken = ok(rt.call({ action: "setupAdmin", name: "Leo", email: "Leo@frame.ag", password: "secreta123" }), "setup").token;
+err(rt.call({ action: "setupAdmin", name: "X", email: "x@x.com", password: "secreta123" }), "ya tiene usuarios", "segundo setup");
+err(rt.call({ action: "login", email: "leo@frame.ag", password: "mal" }), "incorrectos", "login mal");
+const A = ok(rt.call({ action: "login", email: "leo@frame.ag", password: "secreta123" }), "login").token;
+err(rt.call({ action: "sync", token: "nope" }), "SESION_VENCIDA", "token inválido");
+
+let s = ok(rt.call({ action: "createUser", token: A, name: "Ana", email: "ana@frame.ag", password: "anaana123", role: "editor" }), "crear ana");
+s = ok(rt.call({ action: "createUser", token: A, name: "Beto", email: "beto@frame.ag", password: "betobeto1", role: "editor" }), "crear beto");
+const ana = s.users.find((u) => u.email === "ana@frame.ag");
+const beto = s.users.find((u) => u.email === "beto@frame.ag");
+assert.ok(!("hash" in ana) && !("salt" in ana), "no se exponen hashes");
+
+s = ok(rt.call({ action: "saveClient", token: A, name: "Empresa ABC", brand: "ABC", socials: { instagram: "@abc", tiktok: "" }, notes: "secreto" }), "cliente");
+const clientId = s.saved_id;
+s = ok(rt.call({ action: "saveClient", token: A, name: "Otro" }), "cliente 2");
+const client2 = s.saved_id;
+s = ok(rt.call({ action: "saveProject", token: A, client_id: clientId, name: "Mensual IG", contracted: 4 }), "proyecto");
+const projectId = s.projects.find((p) => p.client_id === clientId).id;
+s = ok(rt.call({ action: "saveProject", token: A, client_id: client2, name: "Otro proy", contracted: 1 }), "proyecto 2");
+const project2 = s.projects.find((p) => p.client_id === client2).id;
+
+s = ok(rt.call({ action: "createVideos", token: A, project_id: projectId, count: 3, editor_id: ana.id, due_date: "2030-01-10", interval_days: 2, platforms: ["tiktok", "bogus"] }), "crear 3");
+s = ok(rt.call({ action: "createVideos", token: A, project_id: project2, count: 1, editor_id: beto.id, due_date: "2020-01-01" }), "crear de beto (atrasado)");
+assert.deepStrictEqual(s.videos.filter((v) => v.project_id === projectId).map((v) => v.title), ["Video 01", "Video 02", "Video 03"]);
+assert.deepStrictEqual(s.videos.filter((v) => v.project_id === projectId).map((v) => v.due_date), ["2030-01-10", "2030-01-12", "2030-01-14"]);
+assert.deepStrictEqual(s.videos[0].platforms, ["tiktok"]);
+assert.strictEqual(s.videos[0].checklist.length, 5);
+const vid = s.videos[0].id;
+const betoVid = s.videos.find((v) => v.editor_id === beto.id).id;
+
+// Editor Ana
+const E = ok(rt.call({ action: "login", email: "ana@frame.ag", password: "anaana123" }), "login ana").token;
+let es = ok(rt.call({ action: "sync", token: E }), "sync ana");
+assert.strictEqual(es.videos.length, 3, "ana ve solo sus 3 videos");
+assert.strictEqual(es.clients.length, 1, "ana ve solo su cliente");
+assert.strictEqual(es.clients[0].notes, "", "editor no ve notas internas");
+assert.ok(es.notifications.some((n) => n.type === "video_asignado"), "ana notificada");
+err(rt.call({ action: "transition", token: E, id: betoVid, to: "en_edicion" }), "no tenés acceso", "ana toca video ajeno");
+err(rt.call({ action: "updateVideo", token: E, id: vid, title: "hack", priority: "baja" }), "administrador", "ana edita datos");
+err(rt.call({ action: "createVideos", token: E, project_id: projectId }), "administrador", "ana crea video");
+ok(rt.call({ action: "transition", token: E, id: vid, to: "en_edicion" }), "empezar");
+err(rt.call({ action: "transition", token: E, id: vid, to: "falta_revisar" }), "link de Google Drive", "entregar sin drive");
+err(rt.call({ action: "updateWork", token: E, id: vid, drive_url: "https://dropbox.com/x" }), "drive.google.com", "drive inválido");
+es = ok(rt.call({ action: "updateWork", token: E, id: vid, drive_url: "https://drive.google.com/drive/folders/abc", edited_url: "", editor_notes: "Listo" }), "guardar drive");
+err(rt.call({ action: "transition", token: E, id: vid, to: "falta_revisar" }), "backup", "entregar sin backup");
+const backupItem = es.videos.find((v) => v.id === vid).checklist.find((i) => i.kind === "backup");
+ok(rt.call({ action: "toggleChecklist", token: E, id: vid, item_id: backupItem.id, done: true }), "backup ok");
+ok(rt.call({ action: "transition", token: E, id: vid, to: "falta_revisar" }), "entregar");
+err(rt.call({ action: "transition", token: E, id: vid, to: "falta_aprobar" }), "administrador", "ana aprueba");
+err(rt.call({ action: "updateWork", token: E, id: vid, drive_url: "https://drive.google.com/x" }), "ya fue entregado", "editar entregado");
+ok(rt.call({ action: "addComment", token: E, id: vid, body: "Le agregué música" }), "comentar");
+err(rt.call({ action: "addComment", token: E, id: betoVid, body: "x" }), "no tenés acceso", "comentar ajeno");
+
+// Admin revisa: pide cambios en revisión
+s = ok(rt.call({ action: "sync", token: A }), "sync admin");
+assert.ok(s.notifications.some((n) => n.type === "entregado_revision"), "admin notificado de entrega");
+assert.ok(s.notifications.some((n) => n.type === "nuevo_comentario"), "admin notificado de comentario");
+assert.ok(s.notifications.some((n) => n.type === "video_atrasado"), "atrasado detectado");
+err(rt.call({ action: "transition", token: A, id: vid, to: "en_edicion" }), "qué cambios", "cambios sin comentario");
+s = ok(rt.call({ action: "transition", token: A, id: vid, to: "en_edicion", comment: "Cambiá la música" }), "pedir cambios");
+let v = s.videos.find((x) => x.id === vid);
+assert.strictEqual(v.revision_count, 1);
+assert.strictEqual(v.checklist.find((i) => i.kind === "backup").done, false, "backup reiniciado");
+
+// Ana reentrega
+es = ok(rt.call({ action: "sync", token: E }), "sync ana 2");
+assert.ok(es.notifications.some((n) => n.type === "cambios_solicitados"));
+ok(rt.call({ action: "toggleChecklist", token: E, id: vid, item_id: backupItem.id, done: true }), "backup 2");
+ok(rt.call({ action: "transition", token: E, id: vid, to: "falta_revisar" }), "reentregar");
+
+// Admin: en orden → aprueba → entrega
+ok(rt.call({ action: "transition", token: A, id: vid, to: "falta_aprobar" }), "en orden");
+ok(rt.call({ action: "transition", token: A, id: vid, to: "aprobado" }), "aprobar");
+s = ok(rt.call({ action: "transition", token: A, id: vid, to: "entregado" }), "entregado");
+const reviews = s.reviews.filter((r) => r.video_id === vid).sort((a, b) => a.round - b.round);
+assert.deepStrictEqual(reviews.map((r) => [r.round, r.decision, r.decision_stage, !!r.checked_at]), [
+  [1, "cambios_solicitados", "revision", false],
+  [2, "aprobado", "aprobacion", true],
+]);
+const acts = s.activity.filter((a) => a.video_id === vid).map((a) => a.action + (a.to_status ? ":" + a.to_status : ""));
+assert.ok(acts.includes("status_changed:entregado") && acts.includes("comment") && acts.includes("checklist"));
+
+// Rechazo
+const vid2 = s.videos.filter((x) => x.project_id === projectId)[1].id;
+ok(rt.call({ action: "transition", token: E, id: vid2, to: "en_edicion" }), "v2 empieza");
+err(rt.call({ action: "transition", token: A, id: vid2, to: "aprobado" }), "No se puede pasar", "salto inválido");
+// Reasignar y cambiar fecha notifica
+s = ok(rt.call({ action: "updateVideo", token: A, id: vid2, title: "Reel lanzamiento", priority: "urgente", editor_id: ana.id, due_date: "2030-02-01", platforms: [], project_id: projectId, source_url: "" }), "editar video");
+es = ok(rt.call({ action: "sync", token: E }), "sync ana 3");
+assert.ok(es.notifications.some((n) => n.type === "fecha_cambiada"));
+
+// Usuarios
+err(rt.call({ action: "updateUser", token: A, id: s.me.id, name: "Leo", role: "editor", active: true }), "a vos mismo", "auto-degradarse");
+ok(rt.call({ action: "updateUser", token: A, id: beto.id, name: "Beto", role: "editor", active: false }), "desactivar beto");
+err(rt.call({ action: "login", email: "beto@frame.ag", password: "betobeto1" }), "desactivado", "login desactivado");
+err(rt.call({ action: "changePassword", token: E, current: "mal", password: "nuevaclave1" }), "actual", "cambiar pass mal");
+ok(rt.call({ action: "changePassword", token: E, current: "anaana123", password: "nuevaclave1" }), "cambiar pass");
+ok(rt.call({ action: "login", email: "ana@frame.ag", password: "nuevaclave1" }), "login nueva pass");
+ok(rt.call({ action: "markRead", token: E, all: true }), "marcar leídas");
+es = ok(rt.call({ action: "sync", token: E }), "sync final");
+assert.ok(es.notifications.every((n) => n.read_at));
+err(rt.call({ action: "deleteProject", token: A, id: projectId }), "tiene videos", "borrar proyecto con videos");
+ok(rt.call({ action: "deleteVideo", token: A, id: vid2 }), "borrar video");
+
+console.log(`OK: ${pass} verificaciones pasaron`);
+console.log("Filas en Videos:", rt.sheets.Videos._data().length - 1, "| Activity:", rt.sheets.Activity._data().length - 1);

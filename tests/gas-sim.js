@@ -1,0 +1,100 @@
+// Simulador mínimo de Google Apps Script + Sheets para probar Code.gs en Node.
+const fs = require("fs");
+const vm = require("vm");
+const crypto = require("crypto");
+
+function makeSheet(name) {
+  let data = []; // filas (arrays)
+  const sheet = {
+    name,
+    _data: () => data,
+    getLastRow: () => data.length,
+    getMaxRows: () => Math.max(1000, data.length),
+    getMaxColumns: () => 26,
+    getRange(row, col, nrows = 1, ncols = 1) {
+      return {
+        getValues() {
+          const out = [];
+          for (let r = 0; r < nrows; r++) {
+            const src = data[row - 1 + r] || [];
+            const line = [];
+            for (let c = 0; c < ncols; c++) line.push(src[col - 1 + c] ?? "");
+            out.push(line);
+          }
+          return out;
+        },
+        setValues(values) {
+          values.forEach((line, r) => {
+            while (data.length < row + r) data.push([]);
+            const target = data[row - 1 + r];
+            line.forEach((v, c) => {
+              target[col - 1 + c] = v === null || v === undefined ? "" : String(v);
+            });
+          });
+          return this;
+        },
+        setNumberFormat() { return this; },
+        setFontWeight() { return this; },
+      };
+    },
+    appendRow(values) {
+      data.push(values.map((v) => (v === null || v === undefined ? "" : String(v))));
+    },
+    deleteRow(row) {
+      data.splice(row - 1, 1);
+    },
+    setFrozenRows() {},
+  };
+  return sheet;
+}
+
+function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
+  const sheets = {};
+  const props = {};
+  const ss = {
+    getSheetByName: (n) => sheets[n] || null,
+    insertSheet: (n) => (sheets[n] = makeSheet(n)),
+    getSheets: () => Object.values(sheets),
+    deleteSheet: (s) => delete sheets[s.name],
+    getId: () => "sim-sheet",
+  };
+  const fmt = (date, _tz, pattern) => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    }).format(date);
+    if (pattern === "yyyy-MM-dd") return fakeToday || parts;
+    return date.toISOString();
+  };
+  const context = {
+    console,
+    SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
+    Utilities: {
+      getUuid: () => crypto.randomUUID(),
+      DigestAlgorithm: { SHA_256: "sha256" },
+      Charset: { UTF_8: "utf8" },
+      computeDigest: (_alg, str) => Array.from(crypto.createHash("sha256").update(str, "utf8").digest()).map((b) => (b > 127 ? b - 256 : b)),
+      formatDate: fmt,
+    },
+    LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
+    PropertiesService: {
+      getScriptProperties: () => ({ getProperty: (k) => props[k] ?? null, setProperty: (k, v) => (props[k] = String(v)) }),
+    },
+    ContentService: {
+      MimeType: { JSON: "json" },
+      createTextOutput: (s) => ({ setMimeType() { return { content: s }; } }),
+    },
+    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({}) },
+  };
+  vm.createContext(context);
+  const code = fs.readFileSync(require("path").join(__dirname, "../apps-script/Code.gs"), "utf8");
+  vm.runInContext(code + "\nthis.__handle = handle_; this.__setup = setup; this.__daily = dailyJob;", context);
+  context.__setup();
+  return {
+    call: (body) => JSON.parse(JSON.stringify(context.__handle(body))),
+    sheets,
+    props,
+    setToday: (d) => (fakeToday = d),
+  };
+}
+
+module.exports = { createRuntime };
