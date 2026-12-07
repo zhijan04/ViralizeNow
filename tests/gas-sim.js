@@ -57,6 +57,7 @@ function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
     getSheets: () => Object.values(sheets),
     deleteSheet: (s) => delete sheets[s.name],
     getId: () => "sim-sheet",
+    getUrl: () => "https://docs.google.com/spreadsheets/d/sim-sheet",
   };
   const fmt = (date, _tz, pattern) => {
     const parts = new Intl.DateTimeFormat("en-CA", {
@@ -67,6 +68,7 @@ function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
   };
   const context = {
     console,
+    Logger: { log() {} },
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, openById: () => ss },
     Utilities: {
       getUuid: () => crypto.randomUUID(),

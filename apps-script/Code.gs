@@ -69,6 +69,56 @@ const DEFAULT_TEMPLATES = [
 ];
 
 // =============================================================================
+// Instalación (ejecutar una vez desde el editor de Apps Script)
+// =============================================================================
+function setup() {
+  const props = PropertiesService.getScriptProperties();
+  let ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss && props.getProperty('SHEET_ID')) {
+    try { ss = SpreadsheetApp.openById(props.getProperty('SHEET_ID')); } catch (e) { ss = null; }
+  }
+  if (!ss) {
+    // Script abierto desde script.google.com (no vinculado a una planilla): creamos una.
+    ss = SpreadsheetApp.create('Frame Ops · Datos');
+    Logger.log('Se creó la planilla de datos: ' + ss.getUrl());
+  }
+  props.setProperty('SHEET_ID', ss.getId());
+  Object.keys(TABLES).forEach(function (name) {
+    let sh = ss.getSheetByName(name);
+    if (!sh) sh = ss.insertSheet(name);
+    // Todo como texto plano: evita que Sheets convierta fechas o números.
+    sh.getRange(1, 1, sh.getMaxRows(), Math.max(TABLES[name].length, sh.getMaxColumns())).setNumberFormat('@');
+    const header = sh.getRange(1, 1, 1, TABLES[name].length).getValues()[0];
+    const missing = TABLES[name].some(function (h, i) { return header[i] !== h; });
+    if (missing) {
+      sh.getRange(1, 1, 1, TABLES[name].length).setValues([TABLES[name]]).setFontWeight('bold');
+      sh.setFrozenRows(1);
+    }
+  });
+  const def = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
+  if (def && def.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(def);
+  resetCache_();
+  if (!getSetting_('checklist_templates')) setSetting_('checklist_templates', DEFAULT_TEMPLATES);
+  Logger.log('Listo: tablas creadas en ' + ss.getUrl());
+  return 'Listo: tablas creadas.';
+}
+
+/** Opcional: aviso diario de atrasados aunque nadie abra la app. */
+function installDailyTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t);
+  });
+  ScriptApp.newTrigger('dailyJob').timeBased().everyDays(1).atHour(9).inTimezone(TZ).create();
+  return 'Listo: aviso diario a las 9.';
+}
+
+function dailyJob() {
+  resetCache_();
+  checkOverdue_(true);
+  cleanupSessions_();
+}
+
+// =============================================================================
 // Entrada HTTP
 // =============================================================================
 function doGet() {
@@ -115,46 +165,6 @@ function fail_(message) {
   const err = new Error(message);
   err.userMessage = message;
   throw err;
-}
-
-// =============================================================================
-// Instalación (ejecutar una vez desde el editor de Apps Script)
-// =============================================================================
-function setup() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  PropertiesService.getScriptProperties().setProperty('SHEET_ID', ss.getId());
-  Object.keys(TABLES).forEach(function (name) {
-    let sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
-    // Todo como texto plano: evita que Sheets convierta fechas o números.
-    sh.getRange(1, 1, sh.getMaxRows(), Math.max(TABLES[name].length, sh.getMaxColumns())).setNumberFormat('@');
-    const header = sh.getRange(1, 1, 1, TABLES[name].length).getValues()[0];
-    const missing = TABLES[name].some(function (h, i) { return header[i] !== h; });
-    if (missing) {
-      sh.getRange(1, 1, 1, TABLES[name].length).setValues([TABLES[name]]).setFontWeight('bold');
-      sh.setFrozenRows(1);
-    }
-  });
-  const def = ss.getSheetByName('Hoja 1') || ss.getSheetByName('Sheet1');
-  if (def && def.getLastRow() === 0 && ss.getSheets().length > 1) ss.deleteSheet(def);
-  resetCache_();
-  if (!getSetting_('checklist_templates')) setSetting_('checklist_templates', DEFAULT_TEMPLATES);
-  return 'Listo: tablas creadas.';
-}
-
-/** Opcional: aviso diario de atrasados aunque nadie abra la app. */
-function installDailyTrigger() {
-  ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'dailyJob') ScriptApp.deleteTrigger(t);
-  });
-  ScriptApp.newTrigger('dailyJob').timeBased().everyDays(1).atHour(9).inTimezone(TZ).create();
-  return 'Listo: aviso diario a las 9.';
-}
-
-function dailyJob() {
-  resetCache_();
-  checkOverdue_(true);
-  cleanupSessions_();
 }
 
 // =============================================================================
