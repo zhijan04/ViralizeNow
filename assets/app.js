@@ -293,7 +293,7 @@ document.addEventListener("click", async (e) => {
       return render(true);
     }
     case "dialog-close": S.dialog = null; render(true); if (S.pendingRender) render(); return;
-    case "dialog-close-bg": if (t === el) { S.dialog = null; render(true); } return;
+    case "dialog-close-bg": return; // clic afuera no cierra: solo la X o Escape
     case "copy":
       navigator.clipboard?.writeText(el.dataset.text).then(() => toast("Copiado", "ok"));
       return;
