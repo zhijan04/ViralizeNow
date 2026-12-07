@@ -37,6 +37,32 @@ const TABLES = {
   Settings: ['key', 'value'],
 };
 
+// Nombres visibles en la planilla (en castellano). El código usa las claves internas.
+const SHEET_NAMES = {
+  Users: 'Usuarios', Sessions: 'Sesiones', Clients: 'Clientes', Projects: 'Proyectos', Videos: 'Videos',
+  Reviews: 'Revisiones', Comments: 'Comentarios', Activity: 'Actividad', Notifications: 'Notificaciones', Settings: 'Ajustes',
+};
+const LABELS = {
+  id: 'ID', email: 'Email', name: 'Nombre', role: 'Rol', active: 'Activo', salt: 'Sal (seguridad)', hash: 'Clave cifrada',
+  whatsapp: 'WhatsApp', telegram: 'Telegram', created_at: 'Creado', token: 'Token', user_id: 'ID usuario',
+  expires_at: 'Vence', brand: 'Marca', socials: 'Redes', drive_root_url: 'Carpeta de Drive', notes: 'Notas',
+  editor_ids: 'Editores asignados', archived_at: 'Archivado', client_id: 'ID cliente', description: 'Descripción',
+  period_start: 'Desde', period_end: 'Hasta', contracted: 'Videos contratados', status: 'Estado',
+  project_id: 'ID proyecto', number: 'Número', title: 'Título', brief: 'Indicaciones', editor_id: 'ID editor',
+  priority: 'Prioridad', platforms: 'Plataformas', assigned_at: 'Asignado', due_date: 'Fecha de entrega',
+  source_url: 'Material original', edited_url: 'Video editado', drive_url: 'Link de Drive',
+  editor_notes: 'Observaciones del editor', position: 'Posición en tablero', checklist: 'Checklist',
+  started_at: 'Empezó', first_submitted_at: 'Primera entrega', submitted_at: 'Última entrega',
+  approved_at: 'Aprobado', delivered_at: 'Entregado', rejected_at: 'Rechazado', revision_count: 'Rondas de cambios',
+  overdue_notified_at: 'Aviso de atraso', created_by: 'Creado por', updated_at: 'Actualizado', video_id: 'ID video',
+  round: 'Ronda', submitted_by: 'Entregó', checked_by: 'Revisó', checked_at: 'Revisado', decision: 'Decisión',
+  decision_stage: 'Etapa', feedback: 'Comentario', decided_by: 'Decidió', decided_at: 'Decidido',
+  author_id: 'ID autor', body: 'Texto', actor_id: 'Quién (ID)', action: 'Acción', from_status: 'Estado anterior',
+  to_status: 'Estado nuevo', meta: 'Detalle', type: 'Tipo', read_at: 'Leída',
+  external_sent_at: 'Enviada por WhatsApp/Telegram', key: 'Clave', value: 'Valor',
+};
+const headerOf_ = (name) => TABLES[name].map((c) => LABELS[c] || c);
+
 const KEYS = { Sessions: 'token', Settings: 'key' };
 const JSON_FIELDS = { Clients: ['socials', 'editor_ids'], Videos: ['platforms', 'checklist'], Activity: ['meta'] };
 const NUM_FIELDS = { Videos: ['number', 'position', 'revision_count'], Projects: ['contracted'], Reviews: ['round'] };
@@ -84,14 +110,21 @@ function setup() {
   }
   props.setProperty('SHEET_ID', ss.getId());
   Object.keys(TABLES).forEach(function (name) {
-    let sh = ss.getSheetByName(name);
-    if (!sh) sh = ss.insertSheet(name);
+    const label = SHEET_NAMES[name];
+    let sh = ss.getSheetByName(label);
+    if (!sh && ss.getSheetByName(name)) {
+      // Pestaña creada por una versión anterior con nombre en inglés: se renombra.
+      sh = ss.getSheetByName(name);
+      sh.setName(label);
+    }
+    if (!sh) sh = ss.insertSheet(label);
     // Todo como texto plano: evita que Sheets convierta fechas o números.
     sh.getRange(1, 1, sh.getMaxRows(), Math.max(TABLES[name].length, sh.getMaxColumns())).setNumberFormat('@');
-    const header = sh.getRange(1, 1, 1, TABLES[name].length).getValues()[0];
-    const missing = TABLES[name].some(function (h, i) { return header[i] !== h; });
-    if (missing) {
-      sh.getRange(1, 1, 1, TABLES[name].length).setValues([TABLES[name]]).setFontWeight('bold');
+    const wanted = headerOf_(name);
+    const header = sh.getRange(1, 1, 1, wanted.length).getValues()[0];
+    const differs = wanted.some(function (h, i) { return header[i] !== h; });
+    if (differs) {
+      sh.getRange(1, 1, 1, wanted.length).setValues([wanted]).setFontWeight('bold');
       sh.setFrozenRows(1);
     }
   });
@@ -182,8 +215,9 @@ function spreadsheet_() {
 }
 
 function sheet_(name) {
-  const sh = spreadsheet_().getSheetByName(name);
-  if (!sh) fail_('Falta la pestaña "' + name + '". Ejecutá la función setup() en Apps Script.');
+  const ss = spreadsheet_();
+  const sh = ss.getSheetByName(SHEET_NAMES[name]) || ss.getSheetByName(name);
+  if (!sh) fail_('Falta la pestaña "' + SHEET_NAMES[name] + '". Ejecutá la función setup() en Apps Script.');
   return sh;
 }
 

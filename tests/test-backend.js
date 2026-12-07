@@ -120,4 +120,4 @@ err(rt.call({ action: "deleteProject", token: A, id: projectId }), "tiene videos
 ok(rt.call({ action: "deleteVideo", token: A, id: vid2 }), "borrar video");
 
 console.log(`OK: ${pass} verificaciones pasaron`);
-console.log("Filas en Videos:", rt.sheets.Videos._data().length - 1, "| Activity:", rt.sheets.Activity._data().length - 1);
+console.log("Filas en Videos:", rt.sheets.Videos._data().length - 1, "| Actividad:", rt.sheets.Actividad._data().length - 1);

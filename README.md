@@ -21,7 +21,7 @@ No hay que instalar nada, no hay paso de build ni dependencias.
 3. Borrá lo que aparece en `Código.gs` y pegá **todo** el contenido de [`apps-script/Code.gs`](apps-script/Code.gs). Guardá con el ícono de disquete.
 4. Arriba, en el selector de funciones, elegí **`setup`** y tocá **Ejecutar**.
    - Google te va a pedir permisos: **Revisar permisos → tu cuenta → Configuración avanzada → Ir a … (no seguro) → Permitir**. Es tu propio script; el aviso aparece porque no está verificado por Google.
-   - Al terminar, la planilla tiene pestañas nuevas: `Users`, `Clients`, `Projects`, `Videos`, etc.
+   - Al terminar, la planilla tiene pestañas nuevas: `Usuarios`, `Clientes`, `Proyectos`, `Videos`, `Revisiones`, etc. Si ya tenías pestañas en inglés de una versión anterior, `setup` las renombra.
 5. **Implementar → Nueva implementación**:
    - Tipo (rueda dentada): **Aplicación web**.
    - Ejecutar como: **Yo**.
@@ -119,9 +119,9 @@ tests/
 
 ## Integraciones futuras
 
-- **WhatsApp / Telegram:** cada notificación queda en la pestaña `Notifications`, con el WhatsApp o Telegram del destinatario si lo cargó en Ajustes. Un flujo de **n8n** con el disparador "Google Sheets → Row added" sobre esa pestaña puede mandar el mensaje por Evolution API o por Telegram y completar `external_sent_at`. No hace falta tocar la app.
+- **WhatsApp / Telegram:** cada notificación queda en la pestaña `Notificaciones`, con el WhatsApp o Telegram del destinatario si lo cargó en Ajustes. Un flujo de **n8n** con el disparador "Google Sheets → Row added" sobre esa pestaña puede mandar el mensaje por Evolution API o por Telegram y completar la columna «Enviada por WhatsApp/Telegram». No hace falta tocar la app.
 - **Carpetas automáticas en Drive:** el cliente ya guarda su carpeta raíz y la ruta sugerida se arma sola. Un flujo de n8n o un Apps Script puede crear la carpeta al asignar el video y completar `drive_url`.
-- **Reportes:** las fechas de cada hito (`started_at`, `first_submitted_at`, `approved_at`, `delivered_at`) quedan en la pestaña `Videos`, listas para un resumen semanal.
+- **Reportes:** las fechas de cada hito (columnas «Empezó», «Primera entrega», «Aprobado» y «Entregado») quedan en la pestaña `Videos`, listas para un resumen semanal.
 
 ## Límites a tener en cuenta
 

@@ -44,6 +44,7 @@ function makeSheet(name) {
       data.splice(row - 1, 1);
     },
     setFrozenRows() {},
+    setName(n) { sheet.name = n; },
   };
   return sheet;
 }
@@ -52,10 +53,12 @@ function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
   const sheets = {};
   const props = {};
   const ss = {
-    getSheetByName: (n) => sheets[n] || null,
+    getSheetByName: (n) => Object.values(sheets).find((s) => s.name === n) || null,
     insertSheet: (n) => (sheets[n] = makeSheet(n)),
     getSheets: () => Object.values(sheets),
+    _sheets: sheets,
     deleteSheet: (s) => delete sheets[s.name],
+    _rename: () => {},
     getId: () => "sim-sheet",
     getUrl: () => "https://docs.google.com/spreadsheets/d/sim-sheet",
   };
