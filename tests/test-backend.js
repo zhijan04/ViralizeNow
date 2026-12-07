@@ -119,5 +119,25 @@ assert.ok(es.notifications.every((n) => n.read_at));
 err(rt.call({ action: "deleteProject", token: A, id: projectId }), "tiene videos", "borrar proyecto con videos");
 ok(rt.call({ action: "deleteVideo", token: A, id: vid2 }), "borrar video");
 
+// --- Seguridad: lo que un editor NO debe recibir ---
+ok(rt.call({ action: "updateProfile", token: A, name: "Leo", whatsapp: "+5493541000000", telegram: "999" }), "admin carga su WhatsApp");
+const leak = ok(rt.call({ action: "sync", token: ok(rt.call({ action: "login", email: "ana@frame.ag", password: "nuevaclave1" }), "login").token }), "sync editora");
+const raw = JSON.stringify(leak);
+assert.ok(!raw.includes("leo@frame.ag"), "el editor no recibe el email del admin");
+assert.ok(!raw.includes("+5493541000000"), "el editor no recibe el WhatsApp del admin");
+assert.ok(!raw.includes("beto@frame.ag"), "el editor no recibe emails de otros editores");
+assert.ok(!/"(hash|salt)"/.test(raw), "nunca viajan hashes ni sal");
+assert.ok(!raw.includes("secreto"), "el editor no recibe notas internas del cliente");
+assert.ok(leak.projects.every((p) => p.contracted === 0), "el editor no ve videos contratados");
+assert.ok(leak.users.find((u) => u.id === leak.me.id).email === "ana@frame.ag", "cada uno sí ve su propio email");
+pass += 7;
+// Fuerza bruta: 5 intentos fallidos bloquean 15 minutos
+for (let i = 0; i < 5; i++) rt.call({ action: "login", email: "leo@frame.ag", password: "mal" + i });
+err(rt.call({ action: "login", email: "leo@frame.ag", password: "secreta123" }), "Demasiados intentos", "bloqueo tras 5 fallos");
+// Errores internos no exponen detalles
+const internal = rt.call({ action: "transition", token: A, id: { toString() { throw new Error("detalle interno /secreto"); } } });
+assert.ok(!internal.ok && !JSON.stringify(internal).includes("detalle interno"), "los errores internos no muestran detalles");
+pass++;
+
 console.log(`OK: ${pass} verificaciones pasaron`);
 console.log("Filas en Videos:", rt.sheets.Videos._data().length - 1, "| Actividad:", rt.sheets.Actividad._data().length - 1);

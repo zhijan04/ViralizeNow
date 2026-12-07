@@ -90,9 +90,22 @@ Pendiente de edición ─empieza─▶ En edición ─entrega─▶ Falta por re
 
 ### Seguridad
 
-- Las reglas viven en el Apps Script, no en el navegador. Un editor no puede ver ni tocar videos ajenos aunque llame a la API a mano.
-- Las contraseñas se guardan con hash y sal, nunca en texto plano. Las sesiones duran 30 días.
-- **No compartas la planilla con los editores.** Ellos entran solo por la página. La planilla es tu base de datos: si alguien tiene acceso a ella, ve todo.
+Los editores usan la página, así que el servidor decide qué le manda a cada uno. Un editor nunca recibe:
+
+- emails, WhatsApp ni Telegram de nadie más, incluido el admin;
+- hashes de contraseñas, sesiones ajenas ni la URL o el ID de la planilla;
+- notas internas de los clientes, videos contratados ni descripciones de proyectos;
+- videos, comentarios, revisiones o historial de videos que no son suyos;
+- notificaciones de otros.
+
+Además:
+
+- Las reglas viven en el Apps Script, no en el navegador: un editor no puede crear clientes, aprobar ni tocar videos ajenos aunque llame a la API a mano.
+- Contraseñas con hash y sal. Después de 5 intentos fallidos, ese email queda bloqueado 15 minutos.
+- Todo lo que escriben los usuarios se muestra como texto: no se puede inyectar código en la página del admin.
+- Los errores internos no muestran detalles; quedan en Apps Script → **Ejecuciones**.
+- El script corre con tu cuenta de Google, pero solo lee y escribe esta planilla: no da acceso a tu Drive ni a tu mail.
+- **No compartas la planilla con los editores.** Es la base de datos: quien la abre ve todo. Ellos entran solo por la página.
 
 ### Si cambiás el código del Apps Script
 

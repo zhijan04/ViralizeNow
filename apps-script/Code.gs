@@ -182,7 +182,10 @@ function handle_(body) {
     const data = fn(body, me);
     return { ok: true, data: data === undefined ? null : data };
   } catch (err) {
-    return { ok: false, error: err && err.userMessage ? err.userMessage : 'Error del servidor: ' + (err && err.message ? err.message : err) };
+    if (err && err.userMessage) return { ok: false, error: err.userMessage };
+    // El detalle técnico queda en Apps Script (Ejecuciones), no se le muestra a nadie.
+    console.error(err);
+    return { ok: false, error: 'Ocurrió un error en el servidor. Probá de nuevo en un momento.' };
   } finally {
     if (mutating) {
       try { lock.releaseLock(); } catch (e2) { /* nada */ }
@@ -376,8 +379,23 @@ function videoLabel_(v) {
   const c = find_('Clients', v.client_id);
   return (v.title || 'Video') + ' · ' + (c ? c.name : '');
 }
-function publicUser_(u) {
-  return { id: u.id, email: u.email, name: u.name, role: u.role, active: u.active, whatsapp: u.whatsapp, telegram: u.telegram, created_at: u.created_at };
+/**
+ * Lo que un usuario puede saber de otro. Un editor solo recibe nombre y rol de
+ * los demás: nunca emails, teléfonos ni datos de contacto (tampoco del admin).
+ * Hash y sal de contraseñas no salen nunca del servidor.
+ */
+function publicUser_(u, viewer) {
+  const full = !viewer || viewer.role === 'admin' || viewer.id === u.id;
+  return {
+    id: u.id,
+    name: u.name,
+    role: u.role,
+    active: u.active,
+    email: full ? u.email : '',
+    whatsapp: full ? u.whatsapp : '',
+    telegram: full ? u.telegram : '',
+    created_at: full ? u.created_at : '',
+  };
 }
 
 // =============================================================================
@@ -489,12 +507,24 @@ function sync_(me) {
   }).map(function (c) {
     const copy = clone_(c);
     delete copy._row;
-    if (!isAdmin) copy.notes = '';
+    if (!isAdmin) {
+      // Datos internos del cliente que un editor no necesita.
+      copy.notes = '';
+      copy.editor_ids = (c.editor_ids || []).filter(function (id) { return id === me.id; });
+    }
     return copy;
   });
   const visibleClients = {};
   clients.forEach(function (c) { visibleClients[c.id] = true; });
-  const projects = all_('Projects').filter(function (p) { return isAdmin || projectIds[p.id] || visibleClients[p.client_id]; });
+  const projects = all_('Projects').filter(function (p) { return isAdmin || projectIds[p.id] || visibleClients[p.client_id]; })
+    .map(function (p) {
+      if (isAdmin) return p;
+      // Lo contratado con el cliente es información comercial: no va a los editores.
+      const copy = clone_(p);
+      copy.contracted = 0;
+      copy.description = '';
+      return copy;
+    });
 
   const inVideos = function (r) { return videoIds[r.video_id]; };
   const activity = all_('Activity')
@@ -502,8 +532,8 @@ function sync_(me) {
     .slice(-600);
 
   return {
-    me: publicUser_(me),
-    users: all_('Users').map(publicUser_),
+    me: publicUser_(me, me),
+    users: all_('Users').map(function (u) { return publicUser_(u, me); }),
     clients: clients,
     projects: strip_(projects),
     videos: strip_(videos),
@@ -530,7 +560,7 @@ const READ_ONLY = { status: true, sync: true };
 const ACTIONS = {
   // --- Sesión -----------------------------------------------------------------
   status: function () {
-    return { needsSetup: all_('Users').length === 0, today: today_() };
+    return { needsSetup: all_('Users').length === 0 };
   },
 
   setupAdmin: function (b) {
@@ -541,9 +571,17 @@ const ACTIONS = {
   },
 
   login: function (b) {
-    const email = str_(b.email).toLowerCase();
+    const email = str_(b.email, 200).toLowerCase();
+    const cache = CacheService.getScriptCache();
+    const key = 'login_fail_' + email;
+    const fails = Number(cache.get(key) || 0);
+    if (fails >= 5) fail_('Demasiados intentos fallidos. Esperá 15 minutos y probá de nuevo.');
     const u = all_('Users').filter(function (x) { return x.email === email; })[0];
-    if (!u || hash_(String(b.password || ''), u.salt) !== u.hash) fail_('Email o contraseña incorrectos');
+    if (!u || hash_(String(b.password || ''), u.salt) !== u.hash) {
+      cache.put(key, String(fails + 1), 900);
+      fail_('Email o contraseña incorrectos');
+    }
+    cache.remove(key);
     if (!u.active) fail_('Tu usuario está desactivado. Hablá con el administrador.');
     if (Math.random() < 0.1) cleanupSessions_();
     return { token: newSession_(u) };

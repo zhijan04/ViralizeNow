@@ -52,6 +52,7 @@ function makeSheet(name) {
 function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
   const sheets = {};
   const props = {};
+  const cache = {};
   const ss = {
     getSheetByName: (n) => Object.values(sheets).find((s) => s.name === n) || null,
     insertSheet: (n) => (sheets[n] = makeSheet(n)),
@@ -79,6 +80,9 @@ function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
       Charset: { UTF_8: "utf8" },
       computeDigest: (_alg, str) => Array.from(crypto.createHash("sha256").update(str, "utf8").digest()).map((b) => (b > 127 ? b - 256 : b)),
       formatDate: fmt,
+    },
+    CacheService: {
+      getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => (cache[k] = String(v)), remove: (k) => delete cache[k] }),
     },
     LockService: { getScriptLock: () => ({ waitLock() {}, tryLock: () => true, releaseLock() {} }) },
     PropertiesService: {

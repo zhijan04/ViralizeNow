@@ -191,7 +191,7 @@ export function clientsPage() {
     return `<a class="card client-card" href="#/clientes/${c.id}">
       <div class="row between"><div class="min0"><p class="truncate"><b>${esc(c.name)}</b></p><p class="tiny muted truncate">${esc(c.brand || "—")}</p></div>
       <div class="avatars">${s.editorIds.slice(0, 4).map((id) => avatar(userName(id), 24, "ring")).join("")}</div></div>
-      <div class="stats3"><div><b>${s.contratados}</b><span>Contratados</span></div><div><b>${s.producidos}</b><span>Producidos</span></div><div><b>${s.pendientes}</b><span>Pendientes</span></div></div>
+      <div class="stats3">${isAdmin() ? `<div><b>${s.contratados}</b><span>Contratados</span></div>` : ""}<div><b>${s.producidos}</b><span>Producidos</span></div><div><b>${s.pendientes}</b><span>Pendientes</span></div></div>
       ${progress(s.producidos, Math.max(s.contratados, s.producidos + s.pendientes))}
       <p class="tiny muted mt-1">${s.activos} ${s.activos === 1 ? "proyecto activo" : "proyectos activos"}</p>
     </a>`;
@@ -222,7 +222,7 @@ export function clientPage(id) {
       </div>` : ""}
     </div>
     <div class="kpis kpis-5">
-      ${kpi("Videos contratados", s.contratados)}${kpi("Producidos", s.producidos)}${kpi("Pendientes", s.pendientes)}${kpi("Proyectos activos", s.activos)}
+      ${isAdmin() ? kpi("Videos contratados", s.contratados) : ""}${kpi("Producidos", s.producidos)}${kpi("Pendientes", s.pendientes)}${kpi("Proyectos activos", s.activos)}
       <div class="kpi"><div class="kpi-label">Editores</div><div class="row wrap gap-05 mt-1">${s.editorIds.map((eid) => avatar(userName(eid), 26)).join("") || '<span class="muted">—</span>'}</div></div>
     </div>
     ${isAdmin() && c.notes ? card(`<div class="pad"><p class="tiny muted">Notas internas</p><p class="pre small">${esc(c.notes)}</p></div>`) : ""}
@@ -237,7 +237,7 @@ function projectCard(p) {
   return card(`
     <div class="project-head">
       <div class="min0"><p><b>${esc(p.name)}</b> ${badge(PROJECT_STATUSES.find((x) => x.value === p.status)?.label || p.status)}</p>
-        <p class="tiny muted">${p.period_start || p.period_end ? `${fmtDay(p.period_start)} → ${fmtDay(p.period_end)} · ` : ""}${produced} de ${p.contracted || total} producidos</p>
+        <p class="tiny muted">${p.period_start || p.period_end ? `${fmtDay(p.period_start)} → ${fmtDay(p.period_end)} · ` : ""}${produced} de ${isAdmin() ? p.contracted || total : total} producidos</p>
         <div class="w-60 mt-1">${progress(produced, Math.max(p.contracted || 0, total))}</div>
       </div>
       ${isAdmin() ? `<div class="row gap-1">${btn("Videos", `data-act="dialog" data-kind="new-video" data-project="${p.id}"`, "secondary", "plus")}<button class="btn btn-ghost btn-icon" data-act="dialog" data-kind="project" data-id="${p.id}" title="Editar proyecto">${icon("pencil", 14)}</button></div>` : ""}
