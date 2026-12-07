@@ -119,6 +119,30 @@ assert.ok(es.notifications.every((n) => n.read_at));
 err(rt.call({ action: "deleteProject", token: A, id: projectId }), "tiene videos", "borrar proyecto con videos");
 ok(rt.call({ action: "deleteVideo", token: A, id: vid2 }), "borrar video");
 
+// --- Acciones en lote ---
+s = ok(rt.call({ action: "createVideos", token: A, project_id: project2, count: 12, editor_id: ana.id }), "crear 12 para lote");
+const bulk = s.videos.filter((x) => x.project_id === project2 && x.editor_id === ana.id).map((x) => x.id);
+assert.strictEqual(bulk.length, 12);
+const Etmp = ok(rt.call({ action: "login", email: "ana@frame.ag", password: "nuevaclave1" }), "login").token;
+err(rt.call({ action: "bulkVideos", token: Etmp, ids: bulk, op: "delete" }), "administrador", "editor no puede usar lote");
+s = ok(rt.call({ action: "bulkVideos", token: A, ids: bulk.slice(0, 4), op: "priority", value: "urgente" }), "lote prioridad");
+assert.ok(bulk.slice(0, 4).every((id) => s.videos.find((x) => x.id === id).priority === "urgente"));
+s = ok(rt.call({ action: "bulkVideos", token: A, ids: bulk.slice(0, 4), op: "due", value: "2031-05-05" }), "lote fecha");
+assert.ok(bulk.slice(0, 4).every((id) => s.videos.find((x) => x.id === id).due_date === "2031-05-05"));
+s = ok(rt.call({ action: "bulkVideos", token: A, ids: bulk.slice(0, 4), op: "status", value: "aprobado" }), "lote estado forzado");
+assert.ok(bulk.slice(0, 4).every((id) => { const x = s.videos.find((y) => y.id === id); return x.status === "aprobado" && x.approved_at; }));
+s = ok(rt.call({ action: "bulkVideos", token: A, ids: bulk.slice(0, 2), op: "editor", value: "" }), "lote quitar editor");
+assert.ok(bulk.slice(0, 2).every((id) => !s.videos.find((x) => x.id === id).editor_id));
+err(rt.call({ action: "bulkVideos", token: A, ids: bulk, op: "status", value: "inventado" }), "estado", "estado inválido");
+const before = s.videos.length;
+const keepId = s.videos.find((x) => !bulk.includes(x.id)).id;
+s = ok(rt.call({ action: "bulkVideos", token: A, ids: bulk, op: "delete" }), "lote borrar 12");
+assert.strictEqual(s.videos.length, before - 12);
+assert.ok(s.videos.some((x) => x.id === keepId), "los demás videos siguen");
+assert.ok(!s.activity.some((a) => bulk.includes(a.video_id)), "se borra su historial");
+assert.ok(s.activity.length > 0, "el resto del historial queda");
+pass += 8;
+
 // --- Seguridad: lo que un editor NO debe recibir ---
 ok(rt.call({ action: "updateProfile", token: A, name: "Leo", whatsapp: "+5493541000000", telegram: "999" }), "admin carga su WhatsApp");
 const leak = ok(rt.call({ action: "sync", token: ok(rt.call({ action: "login", email: "ana@frame.ag", password: "nuevaclave1" }), "login").token }), "sync editora");

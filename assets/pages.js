@@ -242,7 +242,29 @@ function projectCard(p) {
       </div>
       ${isAdmin() ? `<div class="row gap-1">${btn("Videos", `data-act="dialog" data-kind="new-video" data-project="${p.id}"`, "secondary", "plus")}<button class="btn btn-ghost btn-icon" data-act="dialog" data-kind="project" data-id="${p.id}" title="Editar proyecto">${icon("pencil", 14)}</button></div>` : ""}
     </div>
-    ${vids.length ? `<ul class="list">${vids.map((v) => `<li><a class="list-row" href="${videoHref(v.id)}"><span class="grow truncate small">${esc(v.title)}</span><span class="hide-sm row gap-05 tiny muted">${v.editor_id ? avatar(userName(v.editor_id), 18) : ""}${esc(userName(v.editor_id))}</span><span class="hide-md tiny ${isOverdue(v) ? "danger-text" : "muted"} w-28 right">${esc(dueLabel(v.due_date))}</span>${statusBadge(v.status)}</a></li>`).join("")}</ul>` : '<p class="pad small muted">Sin videos todavía.</p>'}`);
+    ${vids.length ? `${isAdmin() ? selectAllRow(vids) : ""}<ul class="list">${vids.map((v) => `<li class="${isAdmin() ? "sel-li" : ""} ${S.ui.sel.has(v.id) ? "is-sel" : ""}">${isAdmin() ? `<label class="sel-box" title="Seleccionar"><input type="checkbox" data-act="sel" data-id="${v.id}" ${S.ui.sel.has(v.id) ? "checked" : ""}></label>` : ""}<a class="list-row" href="${videoHref(v.id)}"><span class="grow truncate small">${esc(v.title)}</span><span class="hide-sm row gap-05 tiny muted">${v.editor_id ? avatar(userName(v.editor_id), 18) : ""}${esc(userName(v.editor_id))}</span><span class="hide-md tiny ${isOverdue(v) ? "danger-text" : "muted"} w-28 right">${esc(dueLabel(v.due_date))}</span>${statusBadge(v.status)}</a></li>`).join("")}</ul>` : '<p class="pad small muted">Sin videos todavía.</p>'}`);
+}
+
+function selectAllRow(vids) {
+  const n = vids.filter((v) => S.ui.sel.has(v.id)).length;
+  const all = n === vids.length;
+  return `<div class="sel-all"><label class="sel-box"><input type="checkbox" data-act="sel-all" data-ids="${vids.map((v) => v.id).join(",")}" ${all ? "checked" : ""} ${n && !all ? 'data-partial="1"' : ""}></label><span class="tiny muted">${n ? `${n} de ${vids.length} seleccionados` : "Seleccionar todos"}</span></div>`;
+}
+
+/** Barra de acciones en lote (solo admin, cuando hay videos marcados). */
+export function bulkBar() {
+  const n = S.ui.sel.size;
+  if (!n || !isAdmin()) return "";
+  const editors = S.data.users.filter((u) => u.active && u.role === "editor").map((u) => ({ value: u.id, label: u.name }));
+  return `<div class="bulk-bar" role="toolbar" aria-label="Acciones en lote">
+    <b class="small">${n} ${n === 1 ? "video" : "videos"}</b>
+    <select data-bulk="editor"><option value="__">Asignar editor…</option><option value="">Sin asignar</option>${options(editors)}</select>
+    <select data-bulk="status"><option value="">Cambiar estado…</option>${options(STATUSES.map((x) => ({ value: x.value, label: x.label })))}</select>
+    <select data-bulk="priority"><option value="">Prioridad…</option>${options(PRIORITIES.map((x) => ({ value: x.value, label: x.label })))}</select>
+    <label class="bulk-date" title="Fecha límite">${icon("calendar", 14)}<input type="date" data-bulk="due"></label>
+    <button type="button" class="btn btn-ghost danger-text" data-act="bulk-delete">${icon("trash", 14)} Eliminar</button>
+    <button type="button" class="btn btn-ghost btn-icon" data-act="bulk-clear" title="Deseleccionar">${icon("x", 15)}</button>
+  </div>`;
 }
 
 // ---------------------------------------------------------------------------

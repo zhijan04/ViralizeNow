@@ -4,7 +4,7 @@ import { esc, icon, needsComment, positionBetween, canMove, STATUS } from "./lib
 import { avatar } from "./ui.js";
 import {
   boardPage, clientPage, clientsPage, dashboardPage, editorPage, editorsPage, myPage, notifItem, notificationsPage,
-  reviewsPage, settingsPage, tplRow,
+  reviewsPage, settingsPage, tplRow, bulkBar,
 } from "./pages.js";
 import { renderVideo } from "./video.js";
 import { randomPassword, renderDialog } from "./dialogs.js";
@@ -100,6 +100,7 @@ function layout() {
   ${videoId ? `<div class="overlay" data-act="close-video-bg"><div class="dialog dialog-xl" role="dialog" aria-modal="true">
     <div class="dialog-head"><h2>Ficha del video</h2><button class="btn btn-ghost btn-icon" data-act="close-video" aria-label="Cerrar">${icon("x", 16)}</button></div>
     <div class="dialog-scroll">${renderVideo(videoId)}</div></div></div>` : ""}
+  ${bulkBar()}
   ${renderDialog()}`;
 }
 
@@ -146,7 +147,10 @@ function draw() {
       go(S.data.me.role === "admin" ? "/dashboard" : "/mi-espacio");
       return;
     }
+    // Quitar de la selección los videos que ya no existen.
+    S.ui.sel.forEach((id) => { if (!S.idx.videos[id]) S.ui.sel.delete(id); });
     app.innerHTML = layout();
+    document.querySelectorAll('input[data-partial="1"]').forEach((i) => (i.indeterminate = true));
   }
   window.scrollTo(0, scrollY);
   const board = document.querySelector(".board");
@@ -285,7 +289,23 @@ document.addEventListener("click", async (e) => {
       return;
     case "clear-filters": return go(S.route.path);
     case "close-video": return closeVideo();
-    case "close-video-bg": if (t === el) closeVideo(); return;
+    case "close-video-bg": return; // clic afuera no cierra la ficha: solo la X o Escape
+    case "sel":
+      if (el.checked) S.ui.sel.add(el.dataset.id); else S.ui.sel.delete(el.dataset.id);
+      return render(true);
+    case "sel-all": {
+      const ids = el.dataset.ids.split(",");
+      if (el.checked) ids.forEach((id) => S.ui.sel.add(id)); else ids.forEach((id) => S.ui.sel.delete(id));
+      return render(true);
+    }
+    case "bulk-clear": S.ui.sel.clear(); return render(true);
+    case "bulk-delete": {
+      const ids = [...S.ui.sel];
+      if (!confirm(`¿Eliminar ${ids.length} ${ids.length === 1 ? "video" : "videos"}? Se pierde su historial. No se puede deshacer.`)) return;
+      el.disabled = true;
+      if (await mutate("bulkVideos", { ids, op: "delete" }, `${ids.length} ${ids.length === 1 ? "video eliminado" : "videos eliminados"}`)) { S.ui.sel.clear(); render(true); }
+      return;
+    }
     case "dialog": {
       const d = { kind: el.dataset.kind, id: el.dataset.id, client: el.dataset.client, project: el.dataset.project };
       if (d.kind === "user" && !d.id) d.password = randomPassword();
@@ -535,8 +555,20 @@ function refreshDeliveryButtons() {
   if (deliver && dirty) deliver.disabled = true;
 }
 
-document.addEventListener("change", (e) => {
+document.addEventListener("change", async (e) => {
   const t = e.target;
+  if (t.dataset.bulk) {
+    const op = t.dataset.bulk;
+    const value = t.value;
+    if ((op === "editor" && value === "__") || (op !== "editor" && op !== "due" && !value)) return;
+    const ids = [...S.ui.sel];
+    const n = `${ids.length} ${ids.length === 1 ? "video" : "videos"}`;
+    if (op === "status" && !confirm(`¿Pasar ${n} a “${STATUS[value].label}”? El cambio es directo: no pide link de Drive, backup ni comentario.`)) return render(true);
+    t.disabled = true;
+    const msg = { editor: "Editor asignado", status: "Estado actualizado", priority: "Prioridad actualizada", due: "Fecha actualizada" }[op];
+    await mutate("bulkVideos", { ids, op, value }, `${msg} en ${n}`);
+    return;
+  }
   if (t.dataset.filter && t.dataset.filter !== "q") setQuery({ [t.dataset.filter]: t.value, video: "" });
 });
 

@@ -33,6 +33,13 @@ function makeSheet(name) {
           });
           return this;
         },
+        clearContent() {
+          for (let r = 0; r < nrows; r++) {
+            const t = data[row - 1 + r];
+            if (t) for (let c = 0; c < ncols; c++) t[col - 1 + c] = "";
+          }
+          return this;
+        },
         setNumberFormat() { return this; },
         setFontWeight() { return this; },
       };
@@ -42,6 +49,9 @@ function makeSheet(name) {
     },
     deleteRow(row) {
       data.splice(row - 1, 1);
+    },
+    deleteRows(row, n) {
+      data.splice(row - 1, n);
     },
     setFrozenRows() {},
     setName(n) { sheet.name = n; },

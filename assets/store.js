@@ -9,7 +9,7 @@ export const S = {
   idx: { users: {}, clients: {}, projects: {}, videos: {} },
   route: { path: "/", params: {}, query: {} },
   dialog: null, // { kind, ...params }
-  ui: { videoTab: null, editVideo: false, ask: null, notifOpen: false, menuOpen: false },
+  ui: { videoTab: null, editVideo: false, ask: null, notifOpen: false, menuOpen: false, sel: new Set() },
   drafts: {}, // textos a medio escribir que sobreviven a un re-render
   dragging: false,
   pendingRender: false,

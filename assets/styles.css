@@ -418,3 +418,18 @@ details.menu summary:hover { background: var(--surface-2); color: var(--fg); }
   details.menu summary { padding: 4px; }
 }
 @media (max-width: 1000px) { .hide-md { display: none !important; } }
+
+/* Selección y acciones en lote */
+.sel-li { display: flex; align-items: center; }
+.sel-li > a.list-row { flex: 1; min-width: 0; padding-left: 8px; }
+.sel-li.is-sel { background: color-mix(in srgb, var(--primary) 9%, transparent); }
+.sel-box { display: inline-flex; align-items: center; justify-content: center; padding: 0 4px 0 18px; align-self: stretch; cursor: pointer; }
+.sel-box input { width: 15px; height: 15px; accent-color: var(--primary); cursor: pointer; }
+.sel-all { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--border); }
+.sel-all .sel-box { padding: 4px 0 4px 18px; }
+.bulk-bar { width: max-content; position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-width: calc(100vw - 24px); padding: 8px 10px 8px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+.bulk-bar select, .bulk-date input { width: auto; flex: 0 0 auto; height: 32px; font-size: 13px; padding: 0 8px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--border); color: var(--fg); }
+.bulk-date { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+body.modal-open .bulk-bar { display: none; }
+@media (max-width: 760px) { .bulk-bar { bottom: 74px; } }
+body:has(.bulk-bar) .content { padding-bottom: 110px; }

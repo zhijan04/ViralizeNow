@@ -302,8 +302,22 @@ function remove_(name, id) {
 
 function removeWhere_(name, pred) {
   const rows = load_(name).filter(pred).sort(function (a, b) { return b._row - a._row; });
+  if (!rows.length) return;
   const sh = sheet_(name);
-  rows.forEach(function (r) { sh.deleteRow(r._row); });
+  if (rows.length <= 5) {
+    rows.forEach(function (r) { sh.deleteRow(r._row); });
+  } else {
+    // Muchas filas: se reescribe la tabla de una vez (borrar fila por fila es muy lento).
+    const gone = {};
+    rows.forEach(function (r) { gone[r._row] = true; });
+    const last = sh.getLastRow();
+    const ncols = TABLES[name].length;
+    const range = sh.getRange(2, 1, last - 1, ncols);
+    const kept = range.getValues().filter(function (r, i) { return !gone[i + 2]; });
+    range.clearContent();
+    if (kept.length) sh.getRange(2, 1, kept.length, ncols).setValues(kept);
+    if (last - 1 > kept.length) sh.deleteRows(2 + kept.length, last - 1 - kept.length);
+  }
   delete CACHE[name];
 }
 
@@ -692,6 +706,69 @@ const ACTIONS = {
     ['Reviews', 'Comments', 'Activity', 'Notifications'].forEach(function (t) {
       removeWhere_(t, function (r) { return r.video_id === v.id; });
     });
+    return sync_(me);
+  },
+
+  /** Acciones sobre varios videos a la vez (solo admin). */
+  bulkVideos: function (b, me) {
+    requireAdmin_(me);
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map(function (x) { return str_(x, 80); }).filter(String).slice(0, 500);
+    if (!ids.length) fail_('No elegiste ningún video');
+    const set = {};
+    ids.forEach(function (id) { set[id] = true; });
+    const videos = all_('Videos').filter(function (v) { return set[v.id]; });
+    if (!videos.length) fail_('Esos videos ya no existen');
+    const op = String(b.op || '');
+
+    if (op === 'delete') {
+      removeWhere_('Videos', function (v) { return set[v.id]; });
+      ['Reviews', 'Comments', 'Activity', 'Notifications'].forEach(function (t) {
+        removeWhere_(t, function (r) { return set[r.video_id]; });
+      });
+      return sync_(me);
+    }
+
+    if (op === 'editor') {
+      const editorId = str_(b.value);
+      if (editorId && !find_('Users', editorId)) fail_('El editor no existe');
+      videos.forEach(function (v) {
+        if (v.editor_id === editorId) return;
+        const prev = v.editor_id;
+        update_('Videos', v.id, { editor_id: editorId, assigned_at: editorId ? now_() : '', updated_at: now_() });
+        log_(v.id, me.id, 'assigned', '', '', { editor_id: editorId, previous_editor_id: prev });
+        notify_(editorId, me.id, 'video_asignado', v.id, 'Nuevo video asignado', videoLabel_(v));
+      });
+    } else if (op === 'priority') {
+      const p = oneOf_(b.value, PRIORITIES, 'prioridad');
+      videos.forEach(function (v) {
+        if (v.priority === p) return;
+        log_(v.id, me.id, 'priority_changed', '', '', { from: v.priority, to: p });
+        update_('Videos', v.id, { priority: p, updated_at: now_() });
+      });
+    } else if (op === 'due') {
+      const d = date_(b.value);
+      videos.forEach(function (v) {
+        if (v.due_date === d) return;
+        log_(v.id, me.id, 'due_date_changed', '', '', { from: v.due_date, to: d });
+        update_('Videos', v.id, { due_date: d, overdue_notified_at: '', updated_at: now_() });
+        notify_(v.editor_id, me.id, 'fecha_cambiada', v.id, 'Nueva fecha de entrega',
+          videoLabel_(v) + (d ? ' · ahora vence el ' + d.split('-').reverse().slice(0, 2).join('/') : ' · sin fecha'));
+      });
+    } else if (op === 'status') {
+      // El admin puede forzar el estado: no pasa por los controles de entrega ni de revisión.
+      const to = oneOf_(b.value, STATUSES, 'estado');
+      const stamp = { en_edicion: 'started_at', aprobado: 'approved_at', entregado: 'delivered_at', rechazado: 'rejected_at' };
+      videos.forEach(function (v) {
+        if (v.status === to) return;
+        const patch = { status: to, updated_at: now_() };
+        if (stamp[to] && !v[stamp[to]]) patch[stamp[to]] = now_();
+        if (to !== 'rechazado') patch.rejected_at = '';
+        update_('Videos', v.id, patch);
+        log_(v.id, me.id, 'status_changed', v.status, to, { bulk: true });
+      });
+    } else {
+      fail_('Acción desconocida');
+    }
     return sync_(me);
   },
 
