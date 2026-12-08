@@ -42,7 +42,7 @@ function newVideo(d) {
   const editors = S.data.users.filter((u) => u.active).map((u) => ({ value: u.id, label: u.name + (u.role === "admin" ? " (admin)" : "") }));
   const body = `<form id="dlg-form" data-form="new-video" class="dialog-body grid2">
     ${field("Cliente y proyecto", `<select name="project_id" required><option value="" disabled ${d.project ? "" : "selected"}>Elegí un proyecto</option>${groups}</select>`, "", "span2")}
-    ${field("Cantidad de videos", `<input type="number" name="count" min="1" max="60" value="1" data-live="count">`, "Se numeran solos dentro del proyecto.")}
+    ${field("Cantidad de videos", `<input type="number" name="count" min="1" max="300" value="1" data-live="count">`, "Se numeran solos dentro del proyecto.")}
     ${field("Título (opcional)", `<input name="title" placeholder="Si lo dejás vacío: Video 01, 02...">`, "Con varios: “Reel” → Reel 01, Reel 02...")}
     ${field("Editor asignado", `<select name="editor_id">${options(editors, "", "Sin asignar")}</select>`)}
     ${field("Prioridad", `<select name="priority">${options(PRIORITIES, "media")}</select>`)}

@@ -143,6 +143,18 @@ assert.ok(!s.activity.some((a) => bulk.includes(a.video_id)), "se borra su histo
 assert.ok(s.activity.length > 0, "el resto del historial queda");
 pass += 8;
 
+// --- Muchos videos de una vez ---
+const rowsBefore = rt.sheets.Videos._data().length;
+s = ok(rt.call({ action: "createVideos", token: A, project_id: project2, count: 150, title: "Reel", editor_id: ana.id, due_date: "2031-01-01", interval_days: 1 }), "crear 150");
+const big = s.videos.filter((x) => x.title.startsWith("Reel "));
+assert.strictEqual(big.length, 150);
+assert.ok(big.some((x) => x.title === "Reel 001") && big.some((x) => x.title === "Reel 150"), "numeración con 3 dígitos");
+assert.strictEqual(rt.sheets.Videos._data().length, rowsBefore + 150, "las 150 filas quedan en la planilla");
+err(rt.call({ action: "createVideos", token: A, project_id: project2, count: 301 }), "entre 1 y 300", "tope de 300");
+s = ok(rt.call({ action: "bulkVideos", token: A, ids: big.map((x) => x.id), op: "delete" }), "borrar los 150");
+assert.ok(!s.videos.some((x) => x.title.startsWith("Reel ")));
+pass += 5;
+
 // --- Seguridad: lo que un editor NO debe recibir ---
 ok(rt.call({ action: "updateProfile", token: A, name: "Leo", whatsapp: "+5493541000000", telegram: "999" }), "admin carga su WhatsApp");
 const leak = ok(rt.call({ action: "sync", token: ok(rt.call({ action: "login", email: "ana@frame.ag", password: "nuevaclave1" }), "login").token }), "sync editora");

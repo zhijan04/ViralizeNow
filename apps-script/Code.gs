@@ -76,6 +76,7 @@ const STATUS_LABEL = {
 const PRIORITIES = ['baja', 'media', 'alta', 'urgente'];
 const PLATFORMS = ['instagram_reel', 'instagram_story', 'tiktok', 'youtube_shorts', 'youtube', 'facebook', 'linkedin', 'otro'];
 const PROJECT_STATUSES = ['activo', 'pausado', 'cerrado'];
+const MAX_BATCH_VIDEOS = 300;
 
 // Máquina de estados. El editor solo puede lo primero, y solo en sus videos.
 const EDITOR_MOVES = ['pendiente_edicion>en_edicion', 'en_edicion>falta_revisar'];
@@ -207,7 +208,7 @@ function fail_(message) {
 // Almacenamiento: una pestaña por tabla, fila 1 = encabezados
 // =============================================================================
 let CACHE = {};
-function resetCache_() { CACHE = {}; }
+function resetCache_() { CACHE = {}; BATCH = null; }
 
 function spreadsheet_() {
   const active = SpreadsheetApp.getActiveSpreadsheet();
@@ -272,16 +273,35 @@ function find_(name, id) {
   return load_(name).filter(function (r) { return r[key] === id; })[0] || null;
 }
 
+// Con BATCH activo, las filas nuevas se juntan y se escriben de una sola vez (mucho más rápido).
+let BATCH = null;
+
 function insert_(name, obj) {
   const cols = TABLES[name];
   const sh = sheet_(name);
   const values = cols.map(function (c) { return encode_(name, c, obj[c]); });
-  sh.appendRow(values);
   const rows = load_(name);
   const copy = clone_(obj);
-  copy._row = sh.getLastRow();
+  if (BATCH) {
+    const pending = BATCH[name] || (BATCH[name] = { start: sh.getLastRow() + 1, values: [] });
+    copy._row = pending.start + pending.values.length;
+    pending.values.push(values);
+  } else {
+    sh.appendRow(values);
+    copy._row = sh.getLastRow();
+  }
   rows.push(copy);
   return copy;
+}
+
+function flushBatch_() {
+  const pending = BATCH;
+  BATCH = null;
+  if (!pending) return;
+  Object.keys(pending).forEach(function (name) {
+    const p = pending[name];
+    if (p.values.length) sheet_(name).getRange(p.start, 1, p.values.length, TABLES[name].length).setValues(p.values);
+  });
 }
 
 function update_(name, id, patch) {
@@ -617,7 +637,7 @@ const ACTIONS = {
     const project = find_('Projects', str_(b.project_id));
     if (!project) fail_('Elegí un proyecto');
     const count = Math.floor(Number(b.count || 1));
-    if (!(count >= 1 && count <= 60)) fail_('Podés crear entre 1 y 60 videos por vez');
+    if (!(count >= 1 && count <= MAX_BATCH_VIDEOS)) fail_('Podés crear entre 1 y ' + MAX_BATCH_VIDEOS + ' videos por vez');
     const editorId = str_(b.editor_id);
     if (editorId && !find_('Users', editorId)) fail_('El editor no existe');
     const priority = oneOf_(b.priority || 'media', PRIORITIES, 'prioridad');
@@ -632,10 +652,14 @@ const ACTIONS = {
       .reduce(function (m, v) { return Math.max(m, v.number || 0); }, 0);
     let pos = Date.now() / 1000;
     const created = [];
+    const pad = function (n, width) { const t = String(n); return t.length >= width ? t : ('000' + t).slice(-width); };
+    const titleWidth = Math.max(2, String(count).length);
+    const numberWidth = Math.max(2, String(number + count).length);
+    BATCH = {};
     for (let i = 0; i < count; i++) {
       number++;
       const id = uuid_();
-      const title = baseTitle ? (count > 1 ? baseTitle + ' ' + ('0' + (i + 1)).slice(-2) : baseTitle) : 'Video ' + ('0' + number).slice(-2);
+      const title = baseTitle ? (count > 1 ? baseTitle + ' ' + pad(i + 1, titleWidth) : baseTitle) : 'Video ' + pad(number, numberWidth);
       const v = {
         id: id, project_id: project.id, client_id: project.client_id, number: number, title: title, brief: brief,
         editor_id: editorId, status: 'pendiente_edicion', priority: priority, platforms: platforms,
@@ -656,6 +680,7 @@ const ACTIONS = {
       }
       created.push(id);
     }
+    flushBatch_();
     return sync_(me);
   },
 
