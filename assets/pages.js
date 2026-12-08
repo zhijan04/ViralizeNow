@@ -234,15 +234,17 @@ function projectCard(p) {
   const vids = S.data.videos.filter((v) => v.project_id === p.id).sort((a, b) => (a.number || 0) - (b.number || 0));
   const produced = vids.filter((v) => DONE.includes(v.status)).length;
   const total = vids.filter((v) => v.status !== "rechazado").length;
+  const open = S.ui.openProjects.has(p.id);
   return card(`
-    <div class="project-head">
-      <div class="min0"><p><b>${esc(p.name)}</b> ${badge(PROJECT_STATUSES.find((x) => x.value === p.status)?.label || p.status)}</p>
-        <p class="tiny muted">${p.period_start || p.period_end ? `${fmtDay(p.period_start)} → ${fmtDay(p.period_end)} · ` : ""}${produced} de ${isAdmin() ? p.contracted || total : total} producidos</p>
+    <div class="project-head toggle ${open ? "open" : ""}" data-act="toggle-project" data-id="${p.id}" role="button" tabindex="0" aria-expanded="${open}">
+      <span class="chev">${icon("chevronRight", 16)}</span>
+      <div class="min0 grow"><p><b>${esc(p.name)}</b> ${badge(PROJECT_STATUSES.find((x) => x.value === p.status)?.label || p.status)}</p>
+        <p class="tiny muted">${p.period_start || p.period_end ? `${fmtDay(p.period_start)} → ${fmtDay(p.period_end)} · ` : ""}${produced} de ${isAdmin() ? p.contracted || total : total} producidos · ${vids.length} ${vids.length === 1 ? "video" : "videos"}${!open && vids.some((v) => S.ui.sel.has(v.id)) ? ` · ${vids.filter((v) => S.ui.sel.has(v.id)).length} seleccionados` : ""}</p>
         <div class="w-60 mt-1">${progress(produced, Math.max(p.contracted || 0, total))}</div>
       </div>
       ${isAdmin() ? `<div class="row gap-1">${btn("Videos", `data-act="dialog" data-kind="new-video" data-project="${p.id}"`, "secondary", "plus")}<button class="btn btn-ghost btn-icon" data-act="dialog" data-kind="project" data-id="${p.id}" title="Editar proyecto">${icon("pencil", 14)}</button></div>` : ""}
     </div>
-    ${vids.length ? `${isAdmin() ? selectAllRow(vids) : ""}<ul class="list">${vids.map((v) => `<li class="${isAdmin() ? "sel-li" : ""} ${S.ui.sel.has(v.id) ? "is-sel" : ""}">${isAdmin() ? `<label class="sel-box" title="Seleccionar"><input type="checkbox" data-act="sel" data-id="${v.id}" ${S.ui.sel.has(v.id) ? "checked" : ""}></label>` : ""}<a class="list-row" href="${videoHref(v.id)}"><span class="grow truncate small">${esc(v.title)}</span><span class="hide-sm row gap-05 tiny muted">${v.editor_id ? avatar(userName(v.editor_id), 18) : ""}${esc(userName(v.editor_id))}</span><span class="hide-md tiny ${isOverdue(v) ? "danger-text" : "muted"} w-28 right">${esc(dueLabel(v.due_date))}</span>${statusBadge(v.status)}</a></li>`).join("")}</ul>` : '<p class="pad small muted">Sin videos todavía.</p>'}`);
+    ${!open ? "" : vids.length ? `${isAdmin() ? selectAllRow(vids) : ""}<ul class="list">${vids.map((v) => `<li class="${isAdmin() ? "sel-li" : ""} ${S.ui.sel.has(v.id) ? "is-sel" : ""}">${isAdmin() ? `<label class="sel-box" title="Seleccionar"><input type="checkbox" data-act="sel" data-id="${v.id}" ${S.ui.sel.has(v.id) ? "checked" : ""}></label>` : ""}<a class="list-row" href="${videoHref(v.id)}"><span class="grow truncate small">${esc(v.title)}</span><span class="hide-sm row gap-05 tiny muted">${v.editor_id ? avatar(userName(v.editor_id), 18) : ""}${esc(userName(v.editor_id))}</span><span class="hide-md tiny ${isOverdue(v) ? "danger-text" : "muted"} w-28 right">${esc(dueLabel(v.due_date))}</span>${statusBadge(v.status)}</a></li>`).join("")}</ul>` : '<p class="pad small muted">Sin videos todavía.</p>'}`);
 }
 
 function selectAllRow(vids) {

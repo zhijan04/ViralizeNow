@@ -433,3 +433,11 @@ details.menu summary:hover { background: var(--surface-2); color: var(--fg); }
 body.modal-open .bulk-bar { display: none; }
 @media (max-width: 760px) { .bulk-bar { bottom: 74px; } }
 body:has(.bulk-bar) .content { padding-bottom: 110px; }
+
+/* Proyectos desplegables */
+.project-head.toggle { cursor: pointer; flex-wrap: nowrap; user-select: none; }
+.project-head.toggle:hover { background: color-mix(in srgb, var(--surface-2) 50%, transparent); }
+.project-head.toggle .grow { min-width: 0; }
+.project-head .chev { display: inline-flex; color: var(--muted); transition: transform .15s; flex: 0 0 auto; }
+.project-head.open .chev { transform: rotate(90deg); }
+.project-head:not(.open) { border-bottom: 0; }

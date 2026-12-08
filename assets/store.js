@@ -2,6 +2,14 @@
 import { esc } from "./lib.js";
 
 const TOKEN_KEY = "frameops.token";
+const OPEN_KEY = "frameops.openProjects";
+
+function loadOpenProjects() {
+  try { return new Set(JSON.parse(localStorage.getItem(OPEN_KEY) || "[]")); } catch { return new Set(); }
+}
+export function saveOpenProjects() {
+  try { localStorage.setItem(OPEN_KEY, JSON.stringify([...S.ui.openProjects])); } catch { /* sin almacenamiento */ }
+}
 
 export const S = {
   token: localStorage.getItem(TOKEN_KEY) || "",
@@ -9,7 +17,7 @@ export const S = {
   idx: { users: {}, clients: {}, projects: {}, videos: {} },
   route: { path: "/", params: {}, query: {} },
   dialog: null, // { kind, ...params }
-  ui: { videoTab: null, editVideo: false, ask: null, notifOpen: false, menuOpen: false, sel: new Set() },
+  ui: { videoTab: null, editVideo: false, ask: null, notifOpen: false, menuOpen: false, sel: new Set(), openProjects: loadOpenProjects() },
   drafts: {}, // textos a medio escribir que sobreviven a un re-render
   dragging: false,
   pendingRender: false,

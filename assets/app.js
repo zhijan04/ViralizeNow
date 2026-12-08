@@ -1,5 +1,5 @@
 // Arranque, navegación, layout y manejo de eventos.
-import { S, api, configured, go, mutate, parseHash, render, setData, setQuery, setRenderer, setToken, toast } from "./store.js";
+import { S, saveOpenProjects, api, configured, go, mutate, parseHash, render, setData, setQuery, setRenderer, setToken, toast } from "./store.js";
 import { esc, icon, needsComment, positionBetween, canMove, STATUS } from "./lib.js";
 import { avatar } from "./ui.js";
 import {
@@ -290,6 +290,13 @@ document.addEventListener("click", async (e) => {
     case "clear-filters": return go(S.route.path);
     case "close-video": return closeVideo();
     case "close-video-bg": return; // clic afuera no cierra la ficha: solo la X o Escape
+    case "toggle-project": {
+      if (window.getSelection()?.toString()) return; // estaba seleccionando texto
+      const id = el.dataset.id;
+      if (S.ui.openProjects.has(id)) S.ui.openProjects.delete(id); else S.ui.openProjects.add(id);
+      saveOpenProjects();
+      return render(true);
+    }
     case "sel":
       if (el.checked) S.ui.sel.add(el.dataset.id); else S.ui.sel.delete(el.dataset.id);
       return render(true);
@@ -580,6 +587,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.id === "c-body") sendComment();
   if (e.key === "Enter" && e.target.matches(".vcard")) openVideo(e.target.dataset.open);
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches(".project-head.toggle")) { e.preventDefault(); e.target.click(); }
 });
 
 document.addEventListener("focusout", () => {
