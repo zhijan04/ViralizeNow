@@ -179,8 +179,13 @@ function handle_(body) {
   const mutating = !READ_ONLY[action];
   try {
     if (mutating) lock.waitLock(25000);
-    const me = PUBLIC[action] ? null : auth_(body.token);
+    const me = PUBLIC[action] ? null : (action === 'poll' ? fastAuth_(body.token) : auth_(body.token));
     const data = fn(body, me);
+    // Cada cambio sube la versión: así los demás se enteran con una consulta liviana.
+    if (mutating) {
+      const v = bumpVersion_();
+      if (data && data.videos) data.version = v;
+    }
     return { ok: true, data: data === undefined ? null : data };
   } catch (err) {
     if (err && err.userMessage) return { ok: false, error: err.userMessage };
@@ -444,6 +449,31 @@ function auth_(token) {
   return u;
 }
 
+// =============================================================================
+// Versión de los datos: permite saber si hubo cambios sin leer la planilla
+// =============================================================================
+function dataVersion_() {
+  return PropertiesService.getScriptProperties().getProperty('data_version') || '0';
+}
+
+function bumpVersion_() {
+  const v = Date.now() + '-' + Math.floor(Math.random() * 1e6);
+  PropertiesService.getScriptProperties().setProperty('data_version', v);
+  return v;
+}
+
+/** Login rápido para el chequeo de cambios: recuerda la sesión unos minutos sin leer la planilla. */
+function fastAuth_(token) {
+  if (!token) fail_('SESION_VENCIDA');
+  const cache = CacheService.getScriptCache();
+  const key = 'sess_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(token)));
+  const hit = cache.get(key);
+  if (hit) return JSON.parse(hit);
+  const u = auth_(token);
+  cache.put(key, JSON.stringify({ id: u.id, role: u.role, cached: true }), 300);
+  return u;
+}
+
 function requireAdmin_(me) {
   if (!me || me.role !== 'admin') fail_('Solo un administrador puede hacer esto');
 }
@@ -589,7 +619,7 @@ function strip_(rows) {
 // Acciones
 // =============================================================================
 const PUBLIC = { status: true, setupAdmin: true, login: true };
-const READ_ONLY = { status: true, sync: true };
+const READ_ONLY = { status: true, sync: true, poll: true };
 
 const ACTIONS = {
   // --- Sesión -----------------------------------------------------------------
@@ -623,12 +653,25 @@ const ACTIONS = {
 
   logout: function (b) {
     remove_('Sessions', String(b.token));
+    try {
+      CacheService.getScriptCache().remove('sess_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(b.token))));
+    } catch (e) { /* nada */ }
     return true;
   },
 
   sync: function (b, me) {
-    checkOverdue_(false);
-    return sync_(me);
+    if (checkOverdue_(false) > 0) bumpVersion_();
+    const data = sync_(me);
+    data.version = dataVersion_();
+    return data;
+  },
+
+  /** Consulta liviana: si nada cambió desde «version», no lee la planilla. */
+  poll: function (b, me) {
+    const current = dataVersion_();
+    if (b.version && String(b.version) === current) return { unchanged: true, version: current };
+    const full = me.cached ? auth_(b.token) : me;
+    return ACTIONS.sync(b, full);
   },
 
   // --- Videos -----------------------------------------------------------------

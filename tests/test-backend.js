@@ -155,6 +155,19 @@ s = ok(rt.call({ action: "bulkVideos", token: A, ids: big.map((x) => x.id), op: 
 assert.ok(!s.videos.some((x) => x.title.startsWith("Reel ")));
 pass += 5;
 
+// --- Consulta liviana de cambios ---
+let full = ok(rt.call({ action: "sync", token: A }), "sync con versión");
+assert.ok(full.version, "sync trae versión");
+let pl = ok(rt.call({ action: "poll", token: A, version: full.version }), "poll sin cambios");
+assert.strictEqual(pl.unchanged, true);
+assert.ok(!pl.videos, "sin cambios no manda datos");
+const m = ok(rt.call({ action: "createVideos", token: A, project_id: project2, count: 1 }), "cambio");
+assert.ok(m.version && m.version !== full.version, "la mutación sube la versión");
+pl = ok(rt.call({ action: "poll", token: A, version: full.version }), "poll con cambios");
+assert.ok(pl.videos && pl.version === m.version, "con cambios manda todo");
+err(rt.call({ action: "poll", token: "inventado", version: full.version }), "SESION_VENCIDA", "poll exige sesión");
+pass += 5;
+
 // --- Seguridad: lo que un editor NO debe recibir ---
 ok(rt.call({ action: "updateProfile", token: A, name: "Leo", whatsapp: "+5493541000000", telegram: "999" }), "admin carga su WhatsApp");
 const leak = ok(rt.call({ action: "sync", token: ok(rt.call({ action: "login", email: "ana@frame.ag", password: "nuevaclave1" }), "login").token }), "sync editora");

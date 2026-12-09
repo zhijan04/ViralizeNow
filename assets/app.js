@@ -10,7 +10,7 @@ import { renderVideo } from "./video.js";
 import { randomPassword, renderDialog } from "./dialogs.js";
 
 const app = document.getElementById("app");
-const POLL_MS = 25000;
+const POLL_MS = 5000; // chequeo liviano: si nada cambió, el servidor no lee la planilla
 
 // ---------------------------------------------------------------------------
 // Render
@@ -165,9 +165,13 @@ setRenderer(draw);
 // ---------------------------------------------------------------------------
 // Datos
 // ---------------------------------------------------------------------------
+let polling = false;
 async function sync(background = false) {
+  if (background && polling) return;
+  if (background) polling = true;
   try {
-    const data = await api("sync");
+    const data = background && S.version ? await api("poll", { version: S.version }) : await api("sync");
+    if (data.unchanged) return;
     const prev = S.seenNotifs;
     setData(data);
     const ids = new Set(data.notifications.map((n) => n.id));
@@ -180,6 +184,8 @@ async function sync(background = false) {
     render(!background);
   } catch (e) {
     if (!background) toast(e.message, "error");
+  } finally {
+    if (background) polling = false;
   }
 }
 

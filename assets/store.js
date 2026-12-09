@@ -43,6 +43,7 @@ export function setToken(token) {
 export function setData(data) {
   if (!data || !data.videos) return;
   S.data = data;
+  if (data.version) S.version = data.version;
   const by = (list) => Object.fromEntries(list.map((x) => [x.id, x]));
   S.idx = { users: by(data.users), clients: by(data.clients), projects: by(data.projects), videos: by(data.videos) };
 }

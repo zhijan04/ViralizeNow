@@ -90,6 +90,7 @@ function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
       Charset: { UTF_8: "utf8" },
       computeDigest: (_alg, str) => Array.from(crypto.createHash("sha256").update(str, "utf8").digest()).map((b) => (b > 127 ? b - 256 : b)),
       formatDate: fmt,
+      base64EncodeWebSafe: (bytes) => Buffer.from(bytes.map((b) => (b + 256) % 256)).toString("base64url"),
     },
     CacheService: {
       getScriptCache: () => ({ get: (k) => cache[k] ?? null, put: (k, v) => (cache[k] = String(v)), remove: (k) => delete cache[k] }),
