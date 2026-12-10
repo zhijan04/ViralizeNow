@@ -20,6 +20,8 @@ export const S = {
   ui: { videoTab: null, editVideo: false, ask: null, notifOpen: false, menuOpen: false, sel: new Set(), openProjects: loadOpenProjects() },
   drafts: {}, // textos a medio escribir que sobreviven a un re-render
   dragging: false,
+  pointerDown: false,
+  mutations: 0,
   pendingRender: false,
   seenNotifs: null,
   needsSetup: false,
@@ -82,7 +84,24 @@ export async function api(action, payload = {}) {
 }
 
 /** Acción que modifica datos: actualiza el estado con la respuesta y re-renderiza. */
+// Indicador «Guardando…» mientras el servidor procesa un cambio.
+let saving = 0;
+function setSaving(delta) {
+  saving = Math.max(0, saving + delta);
+  let pill = document.getElementById("saving-pill");
+  if (!pill) {
+    pill = document.createElement("div");
+    pill.id = "saving-pill";
+    pill.setAttribute("role", "status");
+    pill.innerHTML = '<span class="spin"></span>Guardando…';
+    document.body.appendChild(pill);
+  }
+  pill.classList.toggle("on", saving > 0);
+}
+
 export async function mutate(action, payload, success) {
+  S.mutations++;
+  setSaving(1);
   try {
     const data = await api(action, payload);
     if (data && data.videos) setData(data);
@@ -92,6 +111,9 @@ export async function mutate(action, payload, success) {
   } catch (e) {
     toast(e.message, "error");
     return null;
+  } finally {
+    S.mutations++;
+    setSaving(-1);
   }
 }
 
@@ -110,7 +132,7 @@ function typing() {
 
 /** force=false (sincronización de fondo): no interrumpe si estás escribiendo o arrastrando. */
 export function render(force = false) {
-  if (!force && (S.dragging || typing() || S.dialog)) {
+  if (!force && (S.dragging || S.pointerDown || typing() || S.dialog)) {
     S.pendingRender = true;
     return;
   }

@@ -149,7 +149,9 @@ function draw() {
     }
     // Quitar de la selección los videos que ya no existen.
     S.ui.sel.forEach((id) => { if (!S.idx.videos[id]) S.ui.sel.delete(id); });
+    const kept = snapshotForms();
     app.innerHTML = layout();
+    restoreForms(kept);
     document.querySelectorAll('input[data-partial="1"]').forEach((i) => (i.indeterminate = true));
   }
   window.scrollTo(0, scrollY);
@@ -162,6 +164,37 @@ function draw() {
 }
 setRenderer(draw);
 
+/** Los formularios que el usuario está completando no pierden lo escrito cuando llegan datos nuevos. */
+function formKey(f) {
+  return `${f.dataset.form}|${f.dataset.id || ""}`;
+}
+function snapshotForms() {
+  const out = [];
+  document.querySelectorAll("form[data-form][data-touched]").forEach((f) => {
+    const fields = [...f.elements].filter((el) => el.name).map((el) => ({
+      name: el.name, value: el.value, checked: el.checked, type: el.type,
+    }));
+    out.push({ key: formKey(f), fields });
+  });
+  return out;
+}
+function restoreForms(kept) {
+  kept.forEach(({ key, fields }) => {
+    const f = [...document.querySelectorAll("form[data-form]")].find((x) => formKey(x) === key);
+    if (!f) return;
+    f.dataset.touched = "1";
+    fields.forEach((d) => {
+      const els = [...f.elements].filter((el) => el.name === d.name);
+      if (d.type === "checkbox" || d.type === "radio") {
+        const el = els.find((x) => x.value === d.value);
+        if (el) el.checked = d.checked;
+      } else if (els[0] && els[0].type !== "password") {
+        els[0].value = d.value;
+      }
+    });
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Datos
 // ---------------------------------------------------------------------------
@@ -170,8 +203,11 @@ async function sync(background = false) {
   if (background && polling) return;
   if (background) polling = true;
   try {
+    const before = S.mutations;
     const data = background && S.version ? await api("poll", { version: S.version }) : await api("sync");
     if (data.unchanged) return;
+    // Si mientras tanto guardaste algo, esta respuesta puede ser vieja: se descarta.
+    if (background && S.mutations !== before) return;
     const prev = S.seenNotifs;
     setData(data);
     const ids = new Set(data.notifications.map((n) => n.id));
@@ -543,6 +579,7 @@ document.addEventListener("submit", async (e) => {
 let searchTimer;
 document.addEventListener("input", (e) => {
   const t = e.target;
+  t.closest?.("form[data-form]")?.setAttribute("data-touched", "1");
   if (t.dataset.draft) {
     S.drafts[t.dataset.draft] = t.value;
     // Actualiza botones de la entrega sin perder el foco.
@@ -595,6 +632,18 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.matches(".vcard")) openVideo(e.target.dataset.open);
   if ((e.key === "Enter" || e.key === " ") && e.target.matches(".project-head.toggle")) { e.preventDefault(); e.target.click(); }
 });
+
+// Mientras el botón del mouse está apretado no se redibuja nada: si no, el clic en
+// «Guardar» se perdía porque el botón se reemplazaba entre apretar y soltar.
+document.addEventListener("pointerdown", () => { S.pointerDown = true; }, true);
+const releasePointer = () => {
+  if (!S.pointerDown) return;
+  S.pointerDown = false;
+  setTimeout(() => { if (S.pendingRender) render(); }, 50);
+};
+document.addEventListener("pointerup", releasePointer, true);
+document.addEventListener("pointercancel", releasePointer, true);
+window.addEventListener("blur", releasePointer);
 
 document.addEventListener("focusout", () => {
   setTimeout(() => { if (S.pendingRender) render(); }, 0);

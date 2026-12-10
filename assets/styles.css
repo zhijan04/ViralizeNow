@@ -441,3 +441,9 @@ body:has(.bulk-bar) .content { padding-bottom: 110px; }
 .project-head .chev { display: inline-flex; color: var(--muted); transition: transform .15s; flex: 0 0 auto; }
 .project-head.open .chev { transform: rotate(90deg); }
 .project-head:not(.open) { border-bottom: 0; }
+
+/* Indicador de guardado */
+#saving-pill { position: fixed; top: 14px; left: 50%; transform: translate(-50%, -8px); z-index: 90; display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px; font-size: 12.5px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: 0 6px 24px rgba(0,0,0,.25); opacity: 0; pointer-events: none; transition: opacity .15s, transform .15s; }
+#saving-pill.on { opacity: 1; transform: translate(-50%, 0); }
+#saving-pill .spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--border-strong); border-top-color: var(--primary); animation: spin .7s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
