@@ -136,6 +136,10 @@ const { freshDb, makeDeps, loadCore } = require("./edge-sim");
   check(Number(rls) === 0, "RLS activado en todas las tablas");
   const exec = (await db.query(`select has_function_privilege('anon', 'frame_apply(jsonb)', 'execute') as a`)).rows[0].a;
   check(exec === false, "anon no puede ejecutar frame_apply");
+  const srv = (await db.query(`select bool_and(has_table_privilege('service_role', t, 'select')) as ok from unnest(array['users','sessions','clients','projects','videos','reviews','comments','activity','notifications','settings','kv']) t`)).rows[0].ok;
+  check(srv === true, "el servidor (service_role) puede leer todas las tablas aunque no se den permisos automáticos");
+  const srvExec = (await db.query(`select has_function_privilege('service_role', 'frame_apply(jsonb)', 'execute') as a`)).rows[0].a;
+  check(srvExec === true, "el servidor puede ejecutar frame_apply");
 
   await db.end();
   console.log(`OK: ${pass} verificaciones de migración pasaron`);

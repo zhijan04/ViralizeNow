@@ -119,6 +119,13 @@ alter table kv enable row level security;
 revoke all on users, sessions, clients, projects, videos, reviews, comments, activity, notifications, settings, kv
   from anon, authenticated;
 
+-- La función del servidor (service_role) sí necesita leer. Los proyectos nuevos de Supabase
+-- ya no dan este permiso solos, así que se da acá.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on users, sessions, clients, projects, videos, reviews, comments, activity, notifications, settings, kv
+  to service_role;
+grant usage, select on all sequences in schema public to service_role;
+
 -- =============================================================================
 -- frame_apply: guarda de una sola vez (en una transacción) todos los cambios
 -- de un pedido. Formato:
