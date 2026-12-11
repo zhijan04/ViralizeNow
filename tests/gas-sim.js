@@ -9,6 +9,7 @@ function makeSheet(name) {
     name,
     _data: () => data,
     getLastRow: () => data.length,
+    getLastColumn: () => data.reduce((m, r) => Math.max(m, r.length), 0),
     getMaxRows: () => Math.max(1000, data.length),
     getMaxColumns: () => 26,
     getRange(row, col, nrows = 1, ncols = 1) {
@@ -40,6 +41,7 @@ function makeSheet(name) {
           }
           return this;
         },
+        getDisplayValues() { return this.getValues(); },
         setNumberFormat() { return this; },
         setFontWeight() { return this; },
       };
@@ -59,7 +61,7 @@ function makeSheet(name) {
   return sheet;
 }
 
-function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
+function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday, fetch: fakeFetch, supabaseUrl, backupKey } = {}) {
   const sheets = {};
   const props = {};
   const cache = {};
@@ -103,17 +105,32 @@ function createRuntime({ tz = "America/Argentina/Cordoba", fakeToday } = {}) {
       MimeType: { JSON: "json" },
       createTextOutput: (s) => ({ setMimeType() { return { content: s }; } }),
     },
-    ScriptApp: { getProjectTriggers: () => [], deleteTrigger() {}, newTrigger: () => ({}) },
+    ScriptApp: {
+      getProjectTriggers: () => [],
+      deleteTrigger() {},
+      newTrigger: () => { const t = { timeBased: () => t, everyDays: () => t, atHour: () => t, inTimezone: () => t, create: () => t }; return t; },
+    },
+    UrlFetchApp: { fetch: (url, opts) => fakeFetch(url, opts) },
   };
   vm.createContext(context);
-  const code = fs.readFileSync(require("path").join(__dirname, "../apps-script/Code.gs"), "utf8");
-  vm.runInContext(code + "\nthis.__handle = handle_; this.__setup = setup; this.__daily = dailyJob;", context);
+  const dir = require("path").join(__dirname, "../apps-script/");
+  let extra = fs.readFileSync(dir + "Supabase.gs", "utf8");
+  if (supabaseUrl) extra = extra.replace("https://TU-PROYECTO.supabase.co/functions/v1/frame-ops", supabaseUrl);
+  if (backupKey) extra = extra.replace("const SUPABASE_BACKUP_KEY = '';", `const SUPABASE_BACKUP_KEY = '${backupKey}';`);
+  const code = fs.readFileSync(dir + "Code.gs", "utf8") + "\n" + extra;
+  vm.runInContext(code + "\nthis.__handle = handle_; this.__setup = setup; this.__daily = dailyJob; this.__export = exportarTablas_;", context);
   context.__setup();
   return {
     call: (body) => JSON.parse(JSON.stringify(context.__handle(body))),
     sheets,
     props,
+    count: (name) => {
+      const label = { Activity: "Actividad", Videos: "Videos" }[name] || name;
+      return sheets[label]._data().length - 1;
+    },
     setToday: (d) => (fakeToday = d),
+    exportTables: () => JSON.parse(JSON.stringify(context.__export())),
+    run: (fn) => vm.runInContext(fn, context),
   };
 }
 

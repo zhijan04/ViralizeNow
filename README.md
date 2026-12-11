@@ -10,6 +10,10 @@ Sistema interno de **Frame Ag** para gestionar la producción de videos: tablero
 
 No hay que instalar nada, no hay paso de build ni dependencias.
 
+> **Versión más rápida con Supabase (plan gratis):** mismas reglas y misma interfaz, pero cada
+> acción tarda décimas de segundo, los cambios aparecen al instante y no se pone lenta con los
+> meses. Los pasos para pasarte, sin perder datos ni contraseñas, están en **[SUPABASE.md](SUPABASE.md)**.
+
 ---
 
 ## Instalación (unos 10 minutos)

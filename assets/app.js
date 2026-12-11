@@ -1,4 +1,5 @@
 // Arranque, navegación, layout y manejo de eventos.
+import { isLive, startRealtime } from "./realtime.js";
 import { S, saveOpenProjects, api, configured, go, mutate, parseHash, render, setData, setQuery, setRenderer, setToken, toast } from "./store.js";
 import { esc, icon, needsComment, positionBetween, canMove, STATUS } from "./lib.js";
 import { avatar } from "./ui.js";
@@ -10,7 +11,8 @@ import { renderVideo } from "./video.js";
 import { randomPassword, renderDialog } from "./dialogs.js";
 
 const app = document.getElementById("app");
-const POLL_MS = 5000; // chequeo liviano: si nada cambió, el servidor no lee la planilla
+const POLL_MS = 5000; // chequeo liviano: si nada cambió, el servidor no lee los datos
+const POLL_LIVE_MS = 60000; // con tiempo real activo, la consulta es solo un respaldo
 
 // ---------------------------------------------------------------------------
 // Render
@@ -125,8 +127,8 @@ function authScreen(kind, message = "") {
 function configScreen() {
   return `<div class="auth"><div class="auth-box"><div class="auth-brand"><span class="logo lg">${icon("spark", 20)}</span><h1>Frame Ops</h1></div>
     <div class="card pad stack small">
-      <p><b>Falta conectar la planilla.</b></p>
-      <p>Abrí el archivo <code>config.js</code> del repositorio y pegá la URL de tu Apps Script (termina en <code>/exec</code>).</p>
+      <p><b>Falta conectar el servidor.</b></p>
+      <p>Abrí el archivo <code>config.js</code> del repositorio y pegá la URL de tu función de Supabase (o la de tu Apps Script).</p>
       <p class="muted">Los pasos completos están en el README.</p>
     </div></div></div>`;
 }
@@ -199,8 +201,10 @@ function restoreForms(kept) {
 // Datos
 // ---------------------------------------------------------------------------
 let polling = false;
+let pollAgain = false;
 async function sync(background = false) {
-  if (background && polling) return;
+  // Si llega un aviso mientras ya se está consultando, se vuelve a consultar al terminar.
+  if (background && polling) { pollAgain = true; return; }
   if (background) polling = true;
   try {
     const before = S.mutations;
@@ -221,7 +225,10 @@ async function sync(background = false) {
   } catch (e) {
     if (!background) toast(e.message, "error");
   } finally {
-    if (background) polling = false;
+    if (background) {
+      polling = false;
+      if (pollAgain) { pollAgain = false; setTimeout(() => sync(true), 0); }
+    }
   }
 }
 
@@ -746,8 +753,16 @@ async function boot() {
   render(true);
 }
 
+let lastPoll = 0;
+function pollNow() {
+  if (document.visibilityState !== "visible" || !S.data || !S.token) return;
+  lastPoll = Date.now();
+  sync(true);
+}
 setInterval(() => {
-  if (document.visibilityState === "visible" && S.data && S.token) sync(true);
-}, POLL_MS);
+  if (Date.now() - lastPoll >= (isLive() ? POLL_LIVE_MS : POLL_MS)) pollNow();
+}, 1000);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") pollNow(); });
+startRealtime(pollNow);
 
 boot();
