@@ -8,7 +8,7 @@
 // Con la planilla (versión anterior): apiUrl es la URL del Apps Script (termina en /exec)
 // y supabaseUrl / supabaseKey quedan vacíos.
 window.FRAME_OPS_CONFIG = {
-  apiUrl: "https://script.google.com/macros/s/AKfycbwCwc0gOd3tRa41fbCN4F-K1ud_F5a80Gg-dtY2kn8Ywio1_uvEU5b99d_NpRKo_SVI/exec",
-  supabaseUrl: "",
-  supabaseKey: "",
+  apiUrl: "https://awuytgsmjuizauyrlhca.supabase.co/functions/v1/frame-ops",
+  supabaseUrl: "https://awuytgsmjuizauyrlhca.supabase.co",
+  supabaseKey: "sb_publishable_ZvY6UUXpXZB5ZyWpdaVPIw_n0Psu0uB",
 };
